@@ -1,7 +1,7 @@
 ---
 title: "Skill: MCP surface"
 tags: [skill/surface, mcp]
-updated: 2026-08-21T01:36:18Z
+updated: 2026-08-21T01:41:20Z
 ---
 
 ## The MCP tool surface
@@ -29,6 +29,11 @@ body; omit/empty `title` keeps it; refused if it empties or guts the block unles
 body; a stale/ambiguous anchor is a safe no-op); `append_to_block` (id, text - add to the end on a
 fresh line); `set_tags` (id, tags - replaces managed tags); `link_blocks` (source_id, target_id,
 embed - embed=true is `![[...]]`, auto-downgraded to a reference on a cycle); `delete_block`.
+
+**Parameter names are strict.** Every tool rejects an argument it does not declare rather than
+ignoring it, so a typo or an invented parameter is a loud error (`unknown parameter `tag` (did you
+mean `tags`?)`) instead of a call that reports success having quietly dropped it. Use the exact
+names above; they are case-sensitive.
 
 **Advanced (opt-in, `MKB_MCP_TOOLS=full`):** `set_props` (id, props - **add or update** the named
 `key`/`value` properties, preserving the rest; open-ended searchable metadata like

@@ -260,8 +260,110 @@ pub fn all_tool_definitions() -> Vec<ToolDef> {
     ]
 }
 
+/// The tool definitions, built once. Validation runs on every call, and rebuilding every schema
+/// each time (each is a `json!` allocation) would be wasteful.
+fn cached_tool_definitions() -> &'static [ToolDef] {
+    static CACHE: std::sync::OnceLock<Vec<ToolDef>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(all_tool_definitions)
+}
+
+/// Levenshtein edit distance, used only to offer a "did you mean" for a near-miss parameter name.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0usize; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        cur[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            cur[j + 1] = (prev[j] + cost).min(prev[j + 1] + 1).min(cur[j] + 1);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
+}
+
+/// The closest declared parameter to `unknown`, when one is close enough to be worth suggesting.
+/// A case-only difference always suggests; otherwise the edit distance must be small relative to
+/// the name's length, so unrelated names don't produce a nonsense hint.
+fn closest_param<'a>(unknown: &str, declared: &[&'a str]) -> Option<&'a str> {
+    declared
+        .iter()
+        .map(|d| {
+            (
+                edit_distance(&unknown.to_lowercase(), &d.to_lowercase()),
+                *d,
+            )
+        })
+        .filter(|(dist, d)| *dist <= (d.len() / 3).max(2))
+        .min_by_key(|(dist, _)| *dist)
+        .map(|(_, d)| d)
+}
+
+/// Reject arguments a tool does not declare, instead of silently ignoring them.
+///
+/// Every argument is mapped by an explicit `args.get("…")` lookup, so a key nobody looks up simply
+/// vanishes — and the call still reports success, having done something other than what was asked.
+/// On a write tool that is a *data* outcome (e.g. `create_block` with a misspelled `tag` would
+/// create an untagged block and say "ok"), so a typo or a hallucinated parameter must be a loud,
+/// correctable error. The declared `properties` of each tool's JSON Schema — already the contract
+/// advertised to clients — is the source of truth, so this can never drift from the schema.
+///
+/// Unknown tools are left to the caller's `unknown tool` error, and non-object arguments to the
+/// existing "missing required argument" path.
+fn validate_arg_names(name: &str, args: &Value) -> Result<(), String> {
+    let Some(def) = cached_tool_definitions().iter().find(|t| t.name == name) else {
+        return Ok(());
+    };
+    let Some(given) = args.as_object() else {
+        return Ok(());
+    };
+    let declared: Vec<&str> = def
+        .schema
+        .get("properties")
+        .and_then(|p| p.as_object())
+        .map(|p| p.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+
+    let unknown: Vec<&String> = given
+        .keys()
+        .filter(|k| !declared.contains(&k.as_str()))
+        .collect();
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    if declared.is_empty() {
+        return Err(format!(
+            "unknown parameter{} {} for {name}: this tool accepts no parameters",
+            if unknown.len() == 1 { "" } else { "s" },
+            unknown
+                .iter()
+                .map(|k| format!("`{k}`"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        ));
+    }
+    let mut accepted: Vec<&str> = declared.clone();
+    accepted.sort_unstable();
+    let detail = unknown
+        .iter()
+        .map(|k| match closest_param(k, &declared) {
+            Some(hit) => format!("`{k}` (did you mean `{hit}`?)"),
+            None => format!("`{k}`"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(format!(
+        "unknown parameter{} for {name}: {detail}. Accepted: {}",
+        if unknown.len() == 1 { "" } else { "s" },
+        accepted.join(", "),
+    ))
+}
+
 /// Build a daemon [`Request`] from a tool name and its JSON arguments.
 pub fn build_request(name: &str, args: &Value) -> Result<Request, String> {
+    validate_arg_names(name, args)?;
     let s = |key: &str| {
         args.get(key)
             .and_then(|v| v.as_str())
@@ -658,20 +760,79 @@ mod tests {
         }
     }
 
+    /// A plausible value for a declared parameter, chosen from its JSON-Schema type (and, for the
+    /// few semantically-constrained strings, its name) so the generated argument object is valid
+    /// for any tool.
+    fn sample_for(key: &str, schema: &Value, id: &str) -> Value {
+        match schema.get("type").and_then(|t| t.as_str()) {
+            Some("boolean") => json!(true),
+            Some("integer") | Some("number") => json!(1),
+            Some("array") => match schema.get("items").and_then(|i| i.get("type")) {
+                // set_props' array-of-objects is the one structured item shape.
+                Some(t) if t == "object" => json!([{"key": "source", "value": "git"}]),
+                _ => json!(["x"]),
+            },
+            // Date filters must parse as dates; ids must parse as ids; the rest is free-form text.
+            _ if key.ends_with("_after") || key.ends_with("_before") => json!("2026-01-01"),
+            _ => json!(id),
+        }
+    }
+
+    /// Every tool builds a request when handed **exactly** the parameters its own schema declares.
+    /// This is the other half of the unknown-parameter rejection: it proves the validator can never
+    /// refuse a documented argument, so schema and mapping code cannot drift apart.
     #[test]
-    fn every_tool_name_builds_a_request() {
+    fn every_tool_builds_a_request_from_its_declared_parameters() {
         let id = BlockId::generate().to_string();
-        let args = json!({
-            "query": "q", "id": id, "source_id": id, "target_id": id, "parent_id": id,
-            "child_id": id, "title": "T", "body": "b", "embed": true, "tags": ["x"],
-            "props": [{"key": "source", "value": "git"}], "keys": ["source"],
-            "old": "b", "new": "c", "text": "more", "start": 1, "end": 2,
-            "rendered": true, "roots_only": true
-        });
         for d in all_tool_definitions() {
+            let mut args = serde_json::Map::new();
+            if let Some(props) = d.schema.get("properties").and_then(|p| p.as_object()) {
+                for (key, spec) in props {
+                    args.insert(key.clone(), sample_for(key, spec, &id));
+                }
+            }
+            let args = Value::Object(args);
             build_request(d.name, &args)
                 .unwrap_or_else(|e| panic!("tool {} failed to build: {e}", d.name));
         }
+    }
+
+    #[test]
+    fn unknown_parameters_are_rejected_not_ignored() {
+        let id = BlockId::generate().to_string();
+        // The motivating case: a near-miss on a write tool used to succeed while silently
+        // discarding the argument — creating an untagged block and reporting "ok".
+        let err = build_request("create_block", &json!({"body": "b", "tag": ["k8s"]}))
+            .expect_err("a misspelled parameter must be an error");
+        assert!(err.contains("`tag`"), "{err}");
+        assert!(err.contains("did you mean `tags`?"), "{err}");
+        assert!(err.contains("Accepted: body, tags, title"), "{err}");
+
+        // Every unknown key is reported, not just the first.
+        let err = build_request(
+            "append_to_block",
+            &json!({"id": id, "text": "x", "foo": 1, "bar": 2}),
+        )
+        .expect_err("unknown parameters must be an error");
+        assert!(err.contains("`foo`") && err.contains("`bar`"), "{err}");
+
+        // A tool that declares no parameters says so plainly.
+        let err = build_request("list_tags", &json!({"limit": 5}))
+            .expect_err("list_tags takes no parameters");
+        assert!(err.contains("accepts no parameters"), "{err}");
+
+        // Correct calls are unaffected.
+        build_request("create_block", &json!({"body": "b", "tags": ["k8s"]})).unwrap();
+        build_request("list_tags", &json!({})).unwrap();
+    }
+
+    #[test]
+    fn unknown_parameter_check_is_case_sensitive_but_suggests_the_right_case() {
+        // MCP argument names are case-sensitive; `Body` is not `body`. Silently accepting it would
+        // be the same class of bug, so it errors — with the correct spelling offered.
+        let err = build_request("create_block", &json!({"Body": "b"}))
+            .expect_err("wrong-case parameter must be an error");
+        assert!(err.contains("did you mean `body`?"), "{err}");
     }
 
     #[test]

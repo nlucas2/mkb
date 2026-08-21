@@ -1,7 +1,7 @@
 ---
 title: "README: Roadmap"
 tags: [doc/readme]
-updated: 2026-08-21T01:36:43Z
+updated: 2026-08-21T01:41:36Z
 ---
 
 ## Roadmap
@@ -239,14 +239,16 @@ updated: 2026-08-21T01:36:43Z
   block exactly as before — covered by a round-trip test and verified against a live daemon. Tag
   normalization (trim, drop empties, case-insensitive dedup) was hoisted out of `set_tags` into
   `write_block` as `normalize_tags`, so every writer now shares one definition of a clean tag set.
-- **Write tools — reject unknown parameters instead of ignoring them** *(planned)*: `build_request`
-  in `mkb-mcp` maps arguments by hand-rolled `args.get("…")` lookups, so **any key it doesn't
-  explicitly read is silently discarded** — a misspelled or hallucinated parameter returns a cheerful
-  success having done something other than what was asked. It is worst on the write tools, where the
-  silent drop is a *data* outcome: `create_block` with a `tags` argument (the very thing the entry
-  above adds) today creates an untagged block and reports success. Validate each call's arguments
-  against that tool's declared JSON-Schema `properties` and fail with an explicit "unknown parameter
-  `x` (did you mean `y`?)" instead. Keep it strict for writes; the same check is desirable for reads.
+- **Write tools — reject unknown parameters instead of ignoring them** *(shipped)*: `build_request`
+  in `mkb-mcp` maps arguments by hand-rolled `args.get("…")` lookups, so any key it didn't explicitly
+  read was silently discarded — a misspelled or hallucinated parameter returned a cheerful success
+  having done something other than what was asked, and on a write tool that was a *data* outcome
+  (`create_block` with a `tag` typo created an untagged block and said "ok"). Every tool call is now
+  validated against that tool's own declared JSON-Schema `properties` — the contract already
+  advertised to clients, so the check cannot drift from the schema — and an undeclared argument is
+  refused with the accepted names and a "did you mean `tags`?" hint. Applied to reads as well as
+  writes: a silently-ignored filter is a wrong answer too. A companion test builds every tool from
+  exactly its declared parameters, so the validator can never reject a documented argument.
 - **Desktop app — back button for block navigation** *(planned)*: `openBlock(id)` just assigns
   `active = id` — there is **no history stack anywhere in the UI**, so following an embed, a backlink,
   or a search hit is a one-way trip; the only way back is to find the previous block again by hand.
