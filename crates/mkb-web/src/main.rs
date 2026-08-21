@@ -1044,4 +1044,25 @@ mod tests {
         // Mouse back/forward buttons.
         assert!(html.contains("if (e.button !== 3 && e.button !== 4) return;"));
     }
+
+    #[test]
+    fn embedded_ui_filters_the_sidebar_by_search_results() {
+        let html = std::str::from_utf8(super::embedded_ui("index.html").unwrap()).unwrap();
+        // The result ids arrive with the HTML, so narrowing costs no second query.
+        assert!(html.contains("setNavFilter(res.ids)"));
+        assert!(
+            html.contains("mainEl.innerHTML = `<div class=\"pad\" id=\"sr\">${res.html}</div>`")
+        );
+        // Clearing the box restores the full list.
+        assert!(html.contains("if (!q) { setNavFilter(null);"));
+        // Ancestors are retained so a match stays reachable in context, in both tree modes.
+        assert!(html.contains("const hierHasMatch ="));
+        assert!(html.contains("const groupHasMatch ="));
+        // Filtering expands to reveal matches without overwriting persisted expansion state.
+        assert!(html.contains("const open = hasKids && (navFilter ? true : groupOpen.has(key));"));
+        assert!(html.contains("const open = navFilter ? true : groupOpen.has(node.full_value);"));
+        // A narrowed list is labelled, never mistakable for an empty vault.
+        assert!(html.contains("note.id = \"navfilternote\""));
+        assert!(html.contains("No blocks match."));
+    }
 }

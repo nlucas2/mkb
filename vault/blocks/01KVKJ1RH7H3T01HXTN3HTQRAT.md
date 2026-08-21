@@ -1,7 +1,7 @@
 ---
 title: "README: Roadmap"
 tags: [doc/readme]
-updated: 2026-08-21T01:48:29Z
+updated: 2026-08-21T01:56:32Z
 ---
 
 ## Roadmap
@@ -265,10 +265,12 @@ updated: 2026-08-21T01:48:29Z
   Let a search scope the graph instead: restrict it to the matching blocks (plus, optionally, their
   immediate neighbours for context), so "show me how these results connect" becomes possible. This is
   the payoff case for search provenance and for the transclusion-vs-reference edge work above.
-- **Desktop app — filter the pages list by search results** *(planned)*: `renderNav` always renders
-  the full index (`roots` / `hierTree` / `groupTree`); the search box never touches it, and instead
-  takes over the main pane. So a user who searches to *locate* a page loses the sidebar's structural
-  context (hierarchy, groups) at the exact moment they want it. Make the search box also filter the
-  sidebar — matching blocks kept, ancestors retained so the tree stays navigable — so search narrows
-  the list a user is already reading rather than replacing the pane. Pairs with the graph filter
-  above: one query, every view scoped to it.
+- **Desktop app — filter the pages list by search results** *(shipped)*: `renderNav` always rendered
+  the full index while the search box merely took over the main pane, so a user searching to *locate*
+  a page lost the sidebar's structure at the moment they wanted it. `mkb_app_core::search` now returns
+  the matching ids alongside the rendered HTML — one query, one execution, no scraping ids back out of
+  markup — and the sidebar narrows to that set in all three modes (flat, hierarchy, group). Ancestors
+  of a match are retained so the tree stays navigable, shown dimmed so context never reads as a hit;
+  matching branches auto-expand, and because the persisted expansion state is read but never written,
+  clearing the search restores exactly the tree the user had open. A banner reports the match count
+  and clears the filter.

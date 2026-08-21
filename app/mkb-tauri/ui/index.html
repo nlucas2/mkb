@@ -114,6 +114,12 @@
       nav.iconly .vaultchip #statustext, nav.iconly .vaultchip .vcchev { display:none; }
       nav.iconly .footerbar { flex-direction:column; gap:.1rem; }
       .navhd { display:flex; align-items:center; justify-content:space-between; margin:.2rem 0 .4rem; font-size:.75em; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); gap:.3rem; }
+      /* Search-filtered sidebar: a banner so a narrowed list never reads as an empty vault, and a
+         dim treatment for rows kept only as structural context for a match below them. */
+      .filternote { display:flex; align-items:center; justify-content:space-between; gap:.4rem; margin:0 0 .35rem; padding:.25rem .45rem; border:1px solid var(--accent); border-radius:6px; background:color-mix(in srgb, var(--accent) 12%, transparent); font-size:.72em; color:var(--fg); }
+      .filternote button { padding:.1rem .4rem; font-size:.95em; line-height:1.4; }
+      .gb-hrow.nomatch .gb-hlabel { opacity:.5; }
+      nav.iconly .filternote span { display:none; }
       /* Full-width create action anchored directly under the block list (always visible). */
       .addrow { width:100%; margin-top:.4rem; display:flex; align-items:center; justify-content:center; gap:.4rem; color:var(--accent); border-color:var(--border); border-style:dashed; }
       .addrow:hover { background:var(--accent); color:var(--panel); border-style:solid; border-color:var(--accent); }
@@ -1528,17 +1534,44 @@
         refreshStatus();
       }
 
+      // ---------- search-driven filtering ----------
+      // A search used to only take over the main pane, so the sidebar kept showing the whole vault
+      // at the exact moment the user was trying to locate something in it. `navFilter` is the set
+      // of ids the current query matched (null = no query, show everything); the sidebar and the
+      // graph both narrow to it, so one query scopes every view instead of replacing one of them.
+      let navFilter = null;
+
+      const navMatches = (id) => !navFilter || navFilter.has(id);
+      // A branch survives if it matches or *contains* a match: ancestors are kept so a matching
+      // block stays reachable in its structural context rather than being torn out of the tree.
+      const hierHasMatch = (node) =>
+        navMatches(node.id) || (node.children || []).some(hierHasMatch);
+      const groupHasMatch = (node) =>
+        (node.blocks || []).some((b) => navMatches(b.id)) ||
+        (node.children || []).some(groupHasMatch);
+
+      // Apply a result set (or null to clear) and re-render the surfaces that narrow with it.
+      function setNavFilter(ids) {
+        navFilter = ids ? new Set(ids) : null;
+        renderNav();
+      }
+
       function renderNav() {
         blocksEl.classList.toggle("grouped", groupBy !== "none");
+        blocksEl.classList.toggle("filtered", !!navFilter);
         blocksEl.innerHTML = "";
+        renderFilterNote();
         if (groupBy === "hierarchy") { renderHierNav(); return; }
         if (groupBy !== "none") { renderGroupNav(); return; }
-        // Flat: every block, plain list.
-        if (!roots.length) {
-          blocksEl.innerHTML = `<li class="muted" style="padding:.3rem .5rem">No blocks.</li>`;
+        // Flat: every block, plain list — narrowed to the current result set when searching.
+        const list = navFilter ? roots.filter((b) => navFilter.has(b.id)) : roots;
+        if (!list.length) {
+          blocksEl.innerHTML = navFilter
+            ? `<li class="muted" style="padding:.3rem .5rem">No blocks match.</li>`
+            : `<li class="muted" style="padding:.3rem .5rem">No blocks.</li>`;
           return;
         }
-        for (const b of roots) {
+        for (const b of list) {
           const li = document.createElement("li");
           if (b.id === active) li.className = "active";
           const a = document.createElement("a");
@@ -1548,11 +1581,36 @@
         }
       }
 
+      // A small banner above the list so a narrowed sidebar is never mistaken for an empty vault,
+      // with a one-click escape back to the full list.
+      function renderFilterNote() {
+        const old = document.getElementById("navfilternote");
+        if (old) old.remove();
+        if (!navFilter) return;
+        const note = document.createElement("div");
+        note.id = "navfilternote";
+        note.className = "filternote";
+        const n = navFilter.size;
+        note.innerHTML = `<span>Filtered to ${n} match${n === 1 ? "" : "es"}</span>`;
+        const clear = document.createElement("button");
+        clear.textContent = "Clear";
+        clear.title = "Show every block again";
+        clear.onclick = () => { searchEl.value = ""; clearTimeout(timer); runSearch(""); };
+        note.appendChild(clear);
+        blocksEl.parentNode.insertBefore(note, blocksEl);
+      }
+
       // Render the grouped sidebar tree (group_blocks result). Nodes are collapsible (expansion
       // persisted by full value); block rows open the block and show a root/non-root dot.
       function renderGroupNav() {
-        if (!groupTree || (!groupTree.roots.length && !groupTree.unfiled.length)) {
-          blocksEl.innerHTML = `<li class="muted" style="padding:.3rem .5rem">Nothing grouped by ${esc(groupBy)}.</li>`;
+        const rootNodes = groupTree ? (navFilter ? groupTree.roots.filter(groupHasMatch) : groupTree.roots) : [];
+        const unfiled = groupTree
+          ? (navFilter ? groupTree.unfiled.filter((b) => navFilter.has(b.id)) : groupTree.unfiled)
+          : [];
+        if (!rootNodes.length && !unfiled.length) {
+          blocksEl.innerHTML = navFilter
+            ? `<li class="muted" style="padding:.3rem .5rem">No blocks match.</li>`
+            : `<li class="muted" style="padding:.3rem .5rem">Nothing grouped by ${esc(groupBy)}.</li>`;
           return;
         }
         const blockLi = (b) => {
@@ -1586,7 +1644,9 @@
         };
         const nodeLi = (node) => {
           const li = document.createElement("li");
-          const open = groupOpen.has(node.full_value);
+          // While filtering, a group expands automatically so its matches are visible; the
+          // persisted expansion state is read but not modified, so clearing the search restores it.
+          const open = navFilter ? true : groupOpen.has(node.full_value);
           // Flatten collapses this node's whole subtree into one de-duped list. It applies to any
           // `/`-nested group axis (tags or a property/path), so it's gated only on having a subtree.
           const canFlatten = node.children.length > 0;
@@ -1643,27 +1703,28 @@
           li.append(row, kids);
           if (flat) {
             // One de-duped list of the whole subtree — no intermediate segment nodes.
-            subtreeBlocks(node).forEach((b) => kids.appendChild(blockLi(b)));
+            subtreeBlocks(node).filter((b) => navMatches(b.id)).forEach((b) => kids.appendChild(blockLi(b)));
           } else {
             // Child segment nodes first, then the blocks filed directly at this node.
-            node.children.forEach((c) => kids.appendChild(nodeLi(c)));
-            node.blocks.forEach((b) => kids.appendChild(blockLi(b)));
+            (navFilter ? node.children.filter(groupHasMatch) : node.children)
+              .forEach((c) => kids.appendChild(nodeLi(c)));
+            node.blocks.filter((b) => navMatches(b.id)).forEach((b) => kids.appendChild(blockLi(b)));
           }
           return li;
         };
-        groupTree.roots.forEach((n) => blocksEl.appendChild(nodeLi(n)));
-        if (groupTree.unfiled.length) {
+        rootNodes.forEach((n) => blocksEl.appendChild(nodeLi(n)));
+        if (unfiled.length) {
           // "Unfiled" is itself an expandable node so you can find and file these blocks. Use a
           // sentinel key for its collapsed state (default collapsed — it can be large).
           const KEY = "\u0000unfiled";
           const li = document.createElement("li");
-          const open = groupOpen.has(KEY);
+          const open = navFilter ? true : groupOpen.has(KEY);
           const row = document.createElement("div");
           row.className = "gb-row";
           row.innerHTML =
             `<span class="gb-caret">${open ? "▾" : "▸"}</span>` +
             `<span class="gb-seg gb-unfiled-seg">Unfiled</span>` +
-            `<span class="gb-count">${groupTree.unfiled.length}</span>`;
+            `<span class="gb-count">${unfiled.length}</span>`;
           row.title = `Blocks with no ${groupBy} value`;
           const kids = document.createElement("ul");
           kids.className = "gb-children";
@@ -1674,7 +1735,7 @@
             renderNav();
           };
           li.append(row, kids);
-          groupTree.unfiled.forEach((b) => kids.appendChild(blockLi(b)));
+          unfiled.forEach((b) => kids.appendChild(blockLi(b)));
           blocksEl.appendChild(li);
         }
       }
@@ -1685,17 +1746,28 @@
       // expandable. Expansion is keyed by the path of ids so the same block can be open in one
       // place and closed in another.
       function renderHierNav() {
-        if (!hierTree || !hierTree.roots.length) {
-          blocksEl.innerHTML = `<li class="muted" style="padding:.3rem .5rem">No blocks.</li>`;
+        const rootNodes = hierTree ? (navFilter ? hierTree.roots.filter(hierHasMatch) : hierTree.roots) : [];
+        if (!rootNodes.length) {
+          blocksEl.innerHTML = navFilter
+            ? `<li class="muted" style="padding:.3rem .5rem">No blocks match.</li>`
+            : `<li class="muted" style="padding:.3rem .5rem">No blocks.</li>`;
           return;
         }
         const nodeLi = (node, pathKey) => {
           const li = document.createElement("li");
           const key = pathKey + "/" + node.id;
-          const hasKids = node.children.length > 0 && !node.truncated;
-          const open = hasKids && groupOpen.has(key);
+          // While filtering, only branches leading to a match are shown, and they are expanded
+          // regardless of the persisted state — a match the user must hunt for is not a filter.
+          // Persisted expansion is read but never written here, so clearing the search restores
+          // exactly the tree the user had open.
+          const kidNodes = node.truncated ? [] : (navFilter ? node.children.filter(hierHasMatch) : node.children);
+          const hasKids = kidNodes.length > 0;
+          const open = hasKids && (navFilter ? true : groupOpen.has(key));
           const row = document.createElement("div");
-          row.className = "gb-hrow" + (node.id === active ? " active" : "");
+          // While filtering, a row kept only to carry its matching descendants is dimmed, so a
+          // structural ancestor never reads as a hit.
+          row.className = "gb-hrow" + (node.id === active ? " active" : "")
+            + (navFilter && !navMatches(node.id) ? " nomatch" : "");
           const caret = document.createElement("span");
           caret.className = "gb-caret" + (hasKids ? "" : " leaf");
           caret.textContent = hasKids ? (open ? "▾" : "▸") : "·";
@@ -1728,12 +1800,12 @@
           if (open) {
             const kids = document.createElement("ul");
             kids.className = "gb-children";
-            node.children.forEach((c) => kids.appendChild(nodeLi(c, key)));
+            kidNodes.forEach((c) => kids.appendChild(nodeLi(c, key)));
             li.appendChild(kids);
           }
           return li;
         };
-        hierTree.roots.forEach((n) => blocksEl.appendChild(nodeLi(n, "")));
+        rootNodes.forEach((n) => blocksEl.appendChild(nodeLi(n, "")));
       }
 
       // The topbar shows the title, the metadata control (tags + properties), view tabs, and
@@ -3804,11 +3876,17 @@
       // operators (tag:, #tag, lang:/code:) parsed in the shared core SearchQuery::parse.
       let timer = null;
       async function runSearch(q) {
-        if (!q) { if (active) openBlock(active); return; }
+        // Clearing the box restores the full sidebar (and graph) as well as the main pane.
+        if (!q) { setNavFilter(null); if (active) openBlock(active); return; }
         if (currentView === "graph") retireGraphRenderer();
-        active = null; currentView = "search"; recordNav({ v: "search", q }); renderNav();
-        try { mainEl.innerHTML = `<div class="pad" id="sr">${await invoke("search", { query: q })}</div>`; }
+        active = null; currentView = "search"; recordNav({ v: "search", q });
+        let res;
+        try { res = await invoke("search", { query: q }); }
         catch (e) { mainEl.innerHTML = `<div class="pad"><p class="muted">${esc(e)}</p></div>`; return; }
+        // One call yields both the rendered results and the matching ids, so the sidebar narrows to
+        // exactly what the main pane is showing without a second query.
+        setNavFilter(res.ids);
+        mainEl.innerHTML = `<div class="pad" id="sr">${res.html}</div>`;
         mainEl.querySelectorAll('#sr a[href^="/block/"]').forEach((a) => {
           a.onclick = (ev) => { ev.preventDefault(); openBlock(a.getAttribute("href").slice("/block/".length)); };
         });

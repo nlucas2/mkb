@@ -1,7 +1,7 @@
 ---
 title: "Usage: searching"
 tags: [doc/usage]
-updated: 2026-07-02T06:45:47Z
+updated: 2026-08-21T01:56:18Z
 ---
 
 ## Searching
@@ -22,6 +22,11 @@ flag; they combine with AND:
 | `has:KEY` | `--has KEY` (repeatable) | blocks that **have** a property key |
 | `missing:KEY` | `--missing KEY` (repeatable) | blocks that **lack** a property key |
 | `"exact phrase"` | — | those words in sequence |
+
+In the app, a search does not just fill the main pane: the **sidebar narrows to the same results**,
+keeping the ancestors of each match so the hierarchy or tag tree stays navigable (context rows are
+dimmed, matching branches auto-expand, and your saved expansion state is restored untouched when you
+clear the box). A banner over the list says how many matched, with a **Clear** button.
 
 Each hit also shows where it lives — `[root]` for a top-level page, or `↑ embedded in: <page>` for a
 reused block — so a match tells you its page(s) without a separate backlinks lookup (suppress it

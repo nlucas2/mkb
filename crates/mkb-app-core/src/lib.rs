@@ -25,6 +25,17 @@ use serde::Serialize;
 
 // ----- view DTOs (the wire shape every front-end returns; defined once so they can't diverge) -----
 
+/// The result of a search: the ready-to-inject HTML fragment **and** the ids that matched.
+///
+/// The ids travel with the HTML so a front-end can scope other surfaces to the same result set —
+/// filtering the sidebar and the graph — without either re-running the search or scraping ids back
+/// out of the markup. One query, one execution, every view able to agree on what matched.
+#[derive(Serialize)]
+pub struct SearchView {
+    html: String,
+    ids: Vec<String>,
+}
+
 /// A block reduced to `{id, title}` for the sidebar / link picker.
 #[derive(Serialize)]
 pub struct NavBlock {
@@ -250,10 +261,11 @@ pub fn backlinks(client: &Client, id: &str) -> Result<Vec<NavBlock>, String> {
     Ok(out)
 }
 
-/// Search and return a ready-to-inject HTML fragment. The query string supports inline
-/// operators (`tag:`, `#tag`, `lang:`/`code:`) parsed by the shared `SearchQuery::parse` so the
-/// app, CLI and MCP all understand the same syntax.
-pub fn search(client: &Client, query: &str) -> Result<String, String> {
+/// Search and return the rendered results plus the ids that matched. The query string supports
+/// inline operators (`tag:`, `#tag`, `lang:`/`code:`) parsed by the shared `SearchQuery::parse` so
+/// the app, CLI and MCP all understand the same syntax. Returning the ids alongside the HTML lets a
+/// front-end narrow its other views to the same hits off this single call.
+pub fn search(client: &Client, query: &str) -> Result<SearchView, String> {
     let q = SearchQuery::parse(query);
     let hits = client.search(q).map_err(|e| e.to_string())?;
     let rows: Vec<ResultRow> = hits
@@ -265,7 +277,11 @@ pub fn search(client: &Client, query: &str) -> Result<String, String> {
             content: h.block.content,
         })
         .collect();
-    Ok(search_results_html(query, &rows))
+    let ids = rows.iter().map(|r| r.id.clone()).collect();
+    Ok(SearchView {
+        html: search_results_html(query, &rows),
+        ids,
+    })
 }
 
 /// The current content version of a block (optimistic-concurrency token the editor captures on

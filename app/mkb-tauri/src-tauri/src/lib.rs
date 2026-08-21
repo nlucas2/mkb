@@ -548,7 +548,10 @@ fn backlinks(
 }
 
 #[tauri::command]
-fn search(state: tauri::State<'_, AppState>, query: String) -> Result<String, String> {
+fn search(
+    state: tauri::State<'_, AppState>,
+    query: String,
+) -> Result<mkb_app_core::SearchView, String> {
     mkb_app_core::search(&*state.connected()?, &query)
 }
 
