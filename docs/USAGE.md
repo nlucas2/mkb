@@ -118,6 +118,12 @@ property grouping — at any depth) carries a small **≡** button — click it 
 into one de-duped list of every block under it, without expanding each child in turn; click again to
 return to the nested view.
 
+Searching while **Graph** view is open no longer swaps the graph out for a results list: the query
+**scopes the graph** to the matching blocks, so you can ask *how do these results connect?* on a
+vault too large to read whole. The legend gains an **Include neighbours** toggle (off by default)
+that adds each match's immediate neighbours — exactly one hop — for context, and a banner with a
+**Clear** button. Clearing the search restores the whole graph.
+
 In **Graph** view, the force layout settles and then stops redrawing automatically. Larger visible
 graphs also enter **Freeze** after settling. Freeze pins the layout without turning it into a static
 image: you can still pan, zoom, open blocks, and drag individual nodes to new pinned positions.

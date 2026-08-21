@@ -429,6 +429,11 @@
       .glegend code { font-size:.9em; }
       .glegend .lgmuted { color:var(--muted); }
       .glegend .lgfoot { font-size:.92em; margin-top:.2rem; padding:0 .15rem; }
+      /* Search-scoped graph: a banner in the legend so a subset is never read as the whole vault. */
+      .glegend .lgfilter { display:flex; align-items:center; justify-content:space-between; gap:.4rem; margin:.25rem 0; padding:.2rem .4rem; border:1px solid var(--accent); border-radius:6px; background:color-mix(in srgb, var(--accent) 12%, transparent); }
+      .glegend .lgfilter[hidden] { display:none; }
+      .glegend .lgfilter button { padding:.05rem .35rem; font-size:.95em; }
+      .glegend .lgtoggle[hidden] { display:none; }
       .gsection-toggle { background:none; border:0; color:var(--muted); cursor:pointer; font:inherit; padding:.15rem; margin-top:.25rem; display:flex; align-items:center; gap:.35rem; text-align:left; }
       .gsection-toggle[hidden] { display:none; }
       .gsection-toggle:hover { color:var(--fg); }
@@ -1201,6 +1206,12 @@
       let graphRenderGeneration = 0; // invalidates async showGraph calls superseded while fetching
       const graphLayoutMemory = new Map(); // node id -> last settled/visible {x,y}
       let graphHoverEffects = true;
+      // When a search is active the graph narrows to the matching blocks. `graphFilterNeighbors`
+      // adds each match's immediate neighbours back for context — off by default, so the default
+      // answer to "how do these results connect" is the results themselves, not a halo around them.
+      let graphFilterNeighbors = false;
+      // Set by showGraph so a search can rebuild the live graph in place; cleared when it retires.
+      let graphRebuild = null;
       let graphUncollideLabels = false;
       function rememberGraphLayout() {
         if (!fg) return;
@@ -1217,6 +1228,7 @@
         if (graphResizeObserver) { graphResizeObserver.disconnect(); graphResizeObserver = null; }
         if (fg && typeof fg.pauseAnimation === "function") fg.pauseAnimation();
         fg = null;
+        graphRebuild = null;
       }
       // The seam between nav and main: drag it to resize, double-click to auto-fit. The pill
       // button on it collapses/expands. Width and collapsed state persist in localStorage.
@@ -1550,10 +1562,30 @@
         (node.blocks || []).some((b) => navMatches(b.id)) ||
         (node.children || []).some(groupHasMatch);
 
-      // Apply a result set (or null to clear) and re-render the surfaces that narrow with it.
+      // Apply a result set (or null to clear) and re-render every surface that narrows with it.
       function setNavFilter(ids) {
         navFilter = ids ? new Set(ids) : null;
         renderNav();
+        // If the graph is the visible pane, re-scope it to the same set in place.
+        if (graphRebuild) graphRebuild();
+      }
+
+      // The graph legend's counterpart to the sidebar banner: says the graph is showing a subset,
+      // and offers the same one-click escape.
+      function updateGraphFilterNote() {
+        const note = document.getElementById("gFilterNote");
+        const row = document.getElementById("vFilterRow");
+        if (!note || !row) return;
+        note.hidden = !navFilter;
+        row.hidden = !navFilter;
+        if (!navFilter) { note.innerHTML = ""; return; }
+        const n = navFilter.size;
+        note.innerHTML = `<span>Showing ${n} search match${n === 1 ? "" : "es"}</span>`;
+        const clear = document.createElement("button");
+        clear.textContent = "Clear";
+        clear.title = "Show the whole graph again";
+        clear.onclick = () => { searchEl.value = ""; clearTimeout(timer); runSearch(""); };
+        note.appendChild(clear);
       }
 
       function renderNav() {
@@ -2968,6 +3000,8 @@
                   <label class="lg lgtoggle"><input type="checkbox" id="vEmbed" checked/><span class="keyL"><span class="edgekey solid" style="border-color:var(--mauve)"></span></span><span>Embeds <code>![[ ]]</code></span></label>
                   <label class="lg lgtoggle"><input type="checkbox" id="vRef" checked/><span class="keyL"><span class="edgekey dashed" style="border-color:var(--accent)"></span></span><span>References <code>[[ ]]</code></span></label>
                   <label class="lg lgtoggle"><input type="checkbox" id="vTags" checked/><span class="keyL"><span class="sw tag" style="background:var(--tag)"></span></span><span>Tags</span></label>
+                  <label class="lg lgtoggle" id="vFilterRow" title="When a search is active, also show each match's immediate neighbours for context" hidden><input type="checkbox" id="vFilterNeighbors" ${graphFilterNeighbors ? "checked" : ""}/><span>Include neighbours <span class="lgmuted">— of search matches</span></span></label>
+                  <div class="lgfilter" id="gFilterNote" hidden></div>
                   <button class="gsection-toggle" id="gExperimentalToggle" type="button"><span class="chev" id="gExperimentalChevron">▸</span>Experimental</button>
                   <div class="gsection-body" id="gExperimentalBody" hidden>
                     <label class="lg lgtoggle" title="Emphasize a hovered node, its immediate neighbors and their connecting edges"><input type="checkbox" id="vHoverEffects" ${graphHoverEffects ? "checked" : ""}/><span>Hover effects</span></label>
@@ -3061,6 +3095,24 @@
           // Which block nodes are visible (root vs embedded/linked can each be hidden).
           const vis = new Set();
           g.nodes.forEach((n) => { if (n.root ? showRoot : showLinked) vis.add(n.id); });
+          // A search scopes the graph to its results, so "how do these connect?" is answerable on a
+          // vault too large to read whole. Neighbours are opt-in context, and are only pulled in if
+          // they'd be visible under the legend toggles anyway.
+          if (navFilter) {
+            const matched = new Set();
+            vis.forEach((id) => { if (navFilter.has(id)) matched.add(id); });
+            const keep = new Set(matched);
+            if (graphFilterNeighbors) {
+              // Tested against `matched`, never the growing set, so this stays one hop out — a
+              // neighbour must not drag in its own neighbours.
+              g.edges.forEach((e) => {
+                if (matched.has(e.source) && vis.has(e.target)) keep.add(e.target);
+                if (matched.has(e.target) && vis.has(e.source)) keep.add(e.source);
+              });
+            }
+            vis.clear();
+            keep.forEach((id) => vis.add(id));
+          }
           links = g.edges
             .filter((e) => {
               const k = String(e.kind || "").toLowerCase();
@@ -3569,6 +3621,14 @@
         document.getElementById("vEmbed").onchange = (e) => { showEmbed = e.target.checked; rebuild(); };
         document.getElementById("vRef").onchange = (e) => { showRef = e.target.checked; rebuild(); };
         document.getElementById("vTags").onchange = (e) => { tagsOn = e.target.checked; rebuild(); };
+        document.getElementById("vFilterNeighbors").onchange = (e) => {
+          graphFilterNeighbors = e.target.checked;
+          rebuild();
+        };
+        // Expose the rebuild + the filter banner so a search run while the graph is open re-scopes
+        // it in place, instead of the user having to leave and come back.
+        graphRebuild = () => { rebuild(); updateGraphFilterNote(); };
+        updateGraphFilterNote();
         // Labels mode just changes painted text (no layout change). Re-setting the node painter
         // accessor marks the canvas dirty so force-graph repaints on the next frame, without a reheat.
         document.getElementById("vLabels").onchange = (e) => {
@@ -3876,13 +3936,25 @@
       // operators (tag:, #tag, lang:/code:) parsed in the shared core SearchQuery::parse.
       let timer = null;
       async function runSearch(q) {
-        // Clearing the box restores the full sidebar (and graph) as well as the main pane.
-        if (!q) { setNavFilter(null); if (active) openBlock(active); return; }
-        if (currentView === "graph") retireGraphRenderer();
-        active = null; currentView = "search"; recordNav({ v: "search", q });
+        // Clearing the box restores the full sidebar and graph as well as the main pane.
+        if (!q) {
+          setNavFilter(null);
+          if (currentView !== "graph" && active) openBlock(active);
+          return;
+        }
+        // Searching from the graph used to destroy it and swap in the results list — the two views
+        // were mutually exclusive. Now the query scopes the graph in place, which is the only way
+        // "show me how these results connect" can be asked.
+        const inGraph = currentView === "graph";
         let res;
         try { res = await invoke("search", { query: q }); }
-        catch (e) { mainEl.innerHTML = `<div class="pad"><p class="muted">${esc(e)}</p></div>`; return; }
+        catch (e) {
+          if (!inGraph) mainEl.innerHTML = `<div class="pad"><p class="muted">${esc(e)}</p></div>`;
+          else toast(String(e), "error");
+          return;
+        }
+        if (inGraph) { setNavFilter(res.ids); return; }
+        active = null; currentView = "search"; recordNav({ v: "search", q });
         // One call yields both the rendered results and the matching ids, so the sidebar narrows to
         // exactly what the main pane is showing without a second query.
         setNavFilter(res.ids);

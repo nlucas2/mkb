@@ -1054,7 +1054,7 @@ mod tests {
             html.contains("mainEl.innerHTML = `<div class=\"pad\" id=\"sr\">${res.html}</div>`")
         );
         // Clearing the box restores the full list.
-        assert!(html.contains("if (!q) { setNavFilter(null);"));
+        assert!(html.contains("if (!q) {\n          setNavFilter(null);"));
         // Ancestors are retained so a match stays reachable in context, in both tree modes.
         assert!(html.contains("const hierHasMatch ="));
         assert!(html.contains("const groupHasMatch ="));
@@ -1064,5 +1064,24 @@ mod tests {
         // A narrowed list is labelled, never mistakable for an empty vault.
         assert!(html.contains("note.id = \"navfilternote\""));
         assert!(html.contains("No blocks match."));
+    }
+
+    #[test]
+    fn embedded_ui_scopes_the_graph_to_search_results() {
+        let html = std::str::from_utf8(super::embedded_ui("index.html").unwrap()).unwrap();
+        // Searching from the graph re-scopes it in place instead of replacing the pane.
+        assert!(html.contains("const inGraph = currentView === \"graph\";"));
+        assert!(html.contains("if (inGraph) { setNavFilter(res.ids); return; }"));
+        assert!(html.contains("if (graphRebuild) graphRebuild();"));
+        // Neighbours are opt-in context, and expand exactly one hop (tested against `matched`,
+        // never the growing set, so a neighbour can't drag in its own neighbours).
+        assert!(html.contains("let graphFilterNeighbors = false;"));
+        assert!(html.contains("id=\"vFilterNeighbors\""));
+        assert!(
+            html.contains("if (matched.has(e.source) && vis.has(e.target)) keep.add(e.target);")
+        );
+        // A scoped graph says so, with a way back to the whole vault.
+        assert!(html.contains("id=\"gFilterNote\""));
+        assert!(html.contains("Showing ${n} search match"));
     }
 }

@@ -455,13 +455,15 @@ transparently respawns it — at most a brief cold start.
   never be resurrected by a back step) and the gestures are suppressed while editing or typing;
   re-rendering the same place doesn't create an entry, consecutive searches coalesce so typing a
   query doesn't bury the history, and a deleted block is purged from both stacks.
-- **Desktop app — filter the graph view by search results** *(planned)*: the graph's only filters are
-  the static legend toggles (`vRoot`, `vLinked`, `vTags`); it always draws the whole vault, which is
-  where the layout gets unreadable as a vault grows. Worse, the search box and the graph are mutually
-  exclusive views — `runSearch` replaces the main pane outright, so searching *leaves* the graph.
-  Let a search scope the graph instead: restrict it to the matching blocks (plus, optionally, their
-  immediate neighbours for context), so "show me how these results connect" becomes possible. This is
-  the payoff case for search provenance and for the transclusion-vs-reference edge work above.
+- **Desktop app — filter the graph view by search results** *(shipped)*: the graph's only filters were
+  the static legend toggles, so it always drew the whole vault — unreadable as a vault grows — and the
+  search box was mutually exclusive with it (`runSearch` replaced the main pane, so searching *left*
+  the graph). A search now **scopes** the graph in place, off the same result ids the sidebar uses, so
+  "show me how these results connect" is answerable. An **Include neighbours** legend toggle (off by
+  default — the default answer should be the results, not a halo around them) adds each match's
+  immediate neighbours, expanded against the matched set rather than the growing one so it stays
+  exactly one hop and can't cascade; neighbours are only pulled in if the legend's own visibility
+  toggles would show them anyway. A banner reports the count and restores the full graph.
 - **Desktop app — filter the pages list by search results** *(shipped)*: `renderNav` always rendered
   the full index while the search box merely took over the main pane, so a user searching to *locate*
   a page lost the sidebar's structure at the moment they wanted it. `mkb_app_core::search` now returns
