@@ -1021,4 +1021,27 @@ mod tests {
         assert!(html.contains("invoke(\"graph_svg\""));
         assert!(html.contains("invoke(\"save_graph_export\""));
     }
+
+    #[test]
+    fn embedded_ui_ships_navigation_history() {
+        let html = std::str::from_utf8(super::embedded_ui("index.html").unwrap()).unwrap();
+        // The controls exist and start inert (nothing to go back to on a cold start).
+        assert!(html.contains("id=\"navback\""));
+        assert!(html.contains("id=\"navfwd\""));
+        assert!(html.contains("aria-label=\"Back\" disabled"));
+        assert!(html.contains("aria-label=\"Forward\" disabled"));
+        // Every destination records itself, so back works across views, not just between blocks.
+        assert!(html.contains("recordNav({ v: \"block\", id })"));
+        assert!(html.contains("recordNav({ v: \"search\", q })"));
+        assert!(html.contains("recordNav({ v: \"graph\" })"));
+        assert!(html.contains("recordNav({ v: \"settings\" })"));
+        // Replaying a step must not itself be recorded, or back/forward would fight each other.
+        assert!(html.contains("if (navigating || sameNav(entry, navHere)) return;"));
+        // A deleted block is purged from the history rather than left as a dead destination.
+        assert!(html.contains("forgetNav(id)"));
+        // Editing is protected from the gestures so a draft can't be navigated away and lost.
+        assert!(html.contains("const navGestureBlocked ="));
+        // Mouse back/forward buttons.
+        assert!(html.contains("if (e.button !== 3 && e.button !== 4) return;"));
+    }
 }

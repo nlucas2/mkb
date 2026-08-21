@@ -1,7 +1,7 @@
 ---
 title: "README: Roadmap"
 tags: [doc/readme]
-updated: 2026-08-21T01:41:36Z
+updated: 2026-08-21T01:48:29Z
 ---
 
 ## Roadmap
@@ -249,13 +249,15 @@ updated: 2026-08-21T01:41:36Z
   refused with the accepted names and a "did you mean `tags`?" hint. Applied to reads as well as
   writes: a silently-ignored filter is a wrong answer too. A companion test builds every tool from
   exactly its declared parameters, so the validator can never reject a documented argument.
-- **Desktop app — back button for block navigation** *(planned)*: `openBlock(id)` just assigns
-  `active = id` — there is **no history stack anywhere in the UI**, so following an embed, a backlink,
-  or a search hit is a one-way trip; the only way back is to find the previous block again by hand.
-  This punishes exactly the graph-shaped browsing mkb is built around. Keep a per-session navigation
-  history (blocks *and* the graph/search views, which share the `currentView` switch) and add a back
-  control — with the platform-native gestures wired to it (mouse button 4, ⌘/Alt+←) and a forward
-  step for a reversed step-back.
+- **Desktop app — back button for block navigation** *(shipped)*: `openBlock(id)` only assigned
+  `active = id`, with no history stack anywhere in the UI, so following an embed, a backlink or a
+  search hit was a one-way trip. The sidebar now carries back/forward chevrons over a per-session
+  history of *destinations* — `{v:"block",id}`, `{v:"search",q}`, `{v:"graph"}`, `{v:"settings"}` —
+  so a step back crosses views, not just blocks, and `⌘[`/`⌘]`, `Alt+←`/`Alt+→` and the mouse's
+  back/forward buttons drive the same pair. `edit` is deliberately not a destination (a draft must
+  never be resurrected by a back step) and the gestures are suppressed while editing or typing;
+  re-rendering the same place doesn't create an entry, consecutive searches coalesce so typing a
+  query doesn't bury the history, and a deleted block is purged from both stacks.
 - **Desktop app — filter the graph view by search results** *(planned)*: the graph's only filters are
   the static legend toggles (`vRoot`, `vLinked`, `vTags`); it always draws the whole vault, which is
   where the layout gets unreadable as a vault grows. Worse, the search box and the graph are mutually

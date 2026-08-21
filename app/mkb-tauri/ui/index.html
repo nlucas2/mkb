@@ -96,6 +96,13 @@
       .navbtns { display:flex; gap:.4rem; margin-bottom:.6rem; }
       .navbtns button { flex:1; white-space:nowrap; padding:.4rem .25rem; font-size:.85em; overflow:hidden; text-overflow:ellipsis; display:flex; align-items:center; justify-content:center; gap:.3rem; }
       .navbtns .ico { flex:0 0 auto; }
+      /* Back/forward are chevron-only and never grow — the labelled actions beside them get the
+         width. Disabled (nothing in that direction) stays visible but clearly inert. */
+      .navbtns .histbtn { flex:0 0 auto; min-width:1.9rem; font-size:1.05em; line-height:1; padding:.4rem .35rem; }
+      .navbtns .histbtn:disabled { opacity:.35; cursor:default; }
+      .navbtns .histbtn:disabled:hover { background:var(--bg); color:var(--fg); border-color:var(--border); }
+      /* Narrow: the chevrons pair up on one row instead of stacking into the vertical menu. */
+      nav.narrow .navbtns .histbtn { justify-content:center; }
       /* Narrow: the button row becomes a left-aligned vertical menu — icon + label per row
          (a "hamburger" menu that still reads). Only at the extreme do labels drop. */
       nav.narrow .navbtns { flex-direction:column; }
@@ -599,6 +606,8 @@
       <nav id="nav">
         <input id="search" type="search" placeholder="Search…  (tag:  #tag  lang:rust)" />
         <div class="navbtns">
+          <button id="navback" class="histbtn" title="Back (⌘[ / Alt+←)" aria-label="Back" disabled>‹</button>
+          <button id="navfwd" class="histbtn" title="Forward (⌘] / Alt+→)" aria-label="Forward" disabled>›</button>
           <button id="graphbtn"><span class="ico">◎</span><span class="label">Graph</span></button>
         </div>
         <div class="navhd"><span>Blocks</span>
@@ -1324,6 +1333,96 @@
       let currentView = "empty"; // which main pane is showing: block | graph | tags | settings | search | edit | empty
       let graphCache = null;
 
+      // ---------- navigation history ----------
+      // Following an embed, a backlink or a search hit used to be a one-way trip: the only state
+      // was `active`, so the way back was to find the previous block by hand. That punishes exactly
+      // the graph-shaped browsing mkb is for. So every destination is recorded as a small
+      // descriptor — {v:"block",id} | {v:"search",q} | {v:"graph"} | {v:"settings"} — on a
+      // back/forward pair of stacks, browser-style. `edit` is deliberately NOT a destination: it is
+      // a mode of the block you're on, and a draft must never be resurrected by a back step.
+      let navBack = [];        // where we came from, most recent last
+      let navFwd = [];         // undone back-steps, next-to-redo last
+      let navHere = null;      // the descriptor for what's showing now
+      let navigating = false;  // set while replaying a back/forward step, so it isn't re-recorded
+
+      const sameNav = (a, b) =>
+        !!a && !!b && a.v === b.v && a.id === b.id && a.q === b.q;
+
+      // Record a destination. Re-rendering the same place (a mode switch, an external-change
+      // refresh) must not create a history entry, or back would appear to do nothing.
+      function recordNav(entry) {
+        if (navigating || sameNav(entry, navHere)) return;
+        // Search runs on every keystroke, so consecutive searches collapse into one entry —
+        // otherwise "k8s" would leave "k", "k8", "k8s" behind and back would crawl the typing.
+        if (entry.v === "search" && navHere && navHere.v === "search") {
+          navHere = entry;
+          navFwd.length = 0;
+          updateNavButtons();
+          return;
+        }
+        if (navHere) navBack.push(navHere);
+        navHere = entry;
+        navFwd.length = 0; // a fresh navigation abandons the redo branch
+        updateNavButtons();
+      }
+
+      function updateNavButtons() {
+        const b = document.getElementById("navback");
+        const f = document.getElementById("navfwd");
+        if (b) b.disabled = navBack.length === 0;
+        if (f) f.disabled = navFwd.length === 0;
+      }
+
+      // Replay a descriptor without recording it (that would defeat the stacks).
+      async function applyNav(entry) {
+        navigating = true;
+        try {
+          if (entry.v === "block") await openBlock(entry.id);
+          else if (entry.v === "search") { searchEl.value = entry.q; await runSearch(entry.q); }
+          else if (entry.v === "graph") await showGraph();
+          else if (entry.v === "settings") await showSettings();
+        } finally { navigating = false; }
+      }
+
+      // A block in the history may have been deleted since we were last on it. Rather than land the
+      // user on an error pane, drop those entries as we walk past them — so back keeps meaning
+      // "somewhere I can actually go".
+      const navAlive = (e) => e.v !== "block" || !indexCache || indexCache.some((b) => b.id === e.id);
+
+      async function goBack() {
+        while (navBack.length) {
+          const entry = navBack.pop();
+          if (!navAlive(entry)) continue;
+          if (navHere) navFwd.push(navHere);
+          navHere = entry;
+          updateNavButtons();
+          await applyNav(entry);
+          return;
+        }
+        updateNavButtons();
+      }
+
+      async function goForward() {
+        while (navFwd.length) {
+          const entry = navFwd.pop();
+          if (!navAlive(entry)) continue;
+          if (navHere) navBack.push(navHere);
+          navHere = entry;
+          updateNavButtons();
+          await applyNav(entry);
+          return;
+        }
+        updateNavButtons();
+      }
+
+      // A deleted block must not linger as a destination anywhere in the history.
+      function forgetNav(id) {
+        navBack = navBack.filter((e) => e.v !== "block" || e.id !== id);
+        navFwd = navFwd.filter((e) => e.v !== "block" || e.id !== id);
+        if (navHere && navHere.v === "block" && navHere.id === id) navHere = null;
+        updateNavButtons();
+      }
+
       const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;" }[c]));
 
       // ---------- theme (dark / light / follow-OS) ----------
@@ -1775,6 +1874,7 @@
         closeNavDrawer(); // on mobile, bring the opened block to the front (dismiss the nav drawer)
         active = id;
         currentView = "block";
+        recordNav({ v: "block", id });
         hideTip();
         renderNav();
         mainEl.scrollTop = 0;
@@ -2753,6 +2853,7 @@
         try {
           await invoke("delete_block", { id });
           invalidate();
+          forgetNav(id); // the block is gone; back must not offer to navigate to it
           if (returnTo && returnTo !== id) { await loadBlocks(returnTo); await openBlock(returnTo, true); }
           else { active = null; await loadBlocks(); }
         } catch (e) { toast(String(e), "error"); }
@@ -2783,7 +2884,7 @@
       async function showGraph() {
         retireGraphRenderer();
         const renderGeneration = graphRenderGeneration;
-        active = null; currentView = "graph"; renderNav();
+        active = null; currentView = "graph"; recordNav({ v: "graph" }); renderNav();
         mainEl.innerHTML = `<div id="graphview"></div>
           <div class="glegend" id="glegend">
             <div class="glegend-body">
@@ -3461,7 +3562,7 @@
       // ---------- settings ----------
       async function showSettings() {
         if (currentView === "graph") retireGraphRenderer();
-        active = null; currentView = "settings"; renderNav();
+        active = null; currentView = "settings"; recordNav({ v: "settings" }); renderNav();
         mainEl.innerHTML = `<div class="topbar"><h1>Settings</h1></div>
           <div class="pad form">
             <label>Vaults</label>
@@ -3705,7 +3806,7 @@
       async function runSearch(q) {
         if (!q) { if (active) openBlock(active); return; }
         if (currentView === "graph") retireGraphRenderer();
-        active = null; currentView = "search"; renderNav();
+        active = null; currentView = "search"; recordNav({ v: "search", q }); renderNav();
         try { mainEl.innerHTML = `<div class="pad" id="sr">${await invoke("search", { query: q })}</div>`; }
         catch (e) { mainEl.innerHTML = `<div class="pad"><p class="muted">${esc(e)}</p></div>`; return; }
         mainEl.querySelectorAll('#sr a[href^="/block/"]').forEach((a) => {
@@ -3728,6 +3829,33 @@
 
       document.getElementById("newblock").onclick = newBlock;
       document.getElementById("graphbtn").onclick = showGraph;
+      document.getElementById("navback").onclick = goBack;
+      document.getElementById("navfwd").onclick = goForward;
+
+      // Platform-native gestures for the same two actions. Guarded on the editor: while a draft is
+      // open, or while typing in any field, a stray ⌘[ or Alt+← must not navigate away and discard
+      // it. The mouse's dedicated back/forward buttons (3 and 4) are handled the same way.
+      const navGestureBlocked = (t) =>
+        mode === "edit" ||
+        (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)));
+
+      document.addEventListener("keydown", (e) => {
+        if (navGestureBlocked(e.target)) return;
+        const mod = e.metaKey || e.altKey;
+        if (!mod || e.ctrlKey || e.shiftKey) return;
+        const back = e.key === "[" || e.key === "ArrowLeft";
+        const fwd = e.key === "]" || e.key === "ArrowRight";
+        if (!back && !fwd) return;
+        e.preventDefault();
+        if (back) goBack(); else goForward();
+      });
+
+      window.addEventListener("mouseup", (e) => {
+        if (e.button !== 3 && e.button !== 4) return;
+        if (navGestureBlocked(e.target)) return;
+        e.preventDefault();
+        if (e.button === 3) goBack(); else goForward();
+      });
       applyTheme(false);
       document.getElementById("vaultchip").onclick = (e) => { e.stopPropagation(); toggleVaultPopover(); };
       document.getElementById("gearbtn").onclick = (e) => { e.stopPropagation(); showSettings(); };

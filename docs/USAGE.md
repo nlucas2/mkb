@@ -82,6 +82,13 @@ authentication.)
 
 Unlike the CLI, `mkb-web` does not take a `--vault` flag. It reads the vaults you configured in the desktop app, and vault selection happens dynamically in the browser tab.
 
+Following an embed, a backlink or a search hit is a journey, so the sidebar has **back** and
+**forward** chevrons (‹ ›) above the block list that step through where you have been — blocks,
+searches, the graph and settings alike, not just block-to-block. `⌘[` / `⌘]` (or `Alt+←` / `Alt+→`)
+and the mouse's dedicated back/forward buttons do the same. They are ignored while you are editing,
+so a step back can never discard a draft, and a block you delete is dropped from the history rather
+than left behind as a dead end.
+
 In either UI, the sidebar's *Group by* selector re-shapes the block list:
 
 - **Hierarchy** (default) — the composition tree: root blocks at the top, each expanding into the
