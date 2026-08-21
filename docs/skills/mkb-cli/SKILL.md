@@ -145,6 +145,8 @@ mkb ping --vault <vault>                    # confirm the daemon is reachable
 ```sh
 # create — prints the new id; CAPTURE it
 id=$(printf '# Title\n\nbody…\n' | mkb create --vault <vault> --title="Title")
+# …or born tagged, in one write (repeat --tag; saves a follow-up set-tags)
+id=$(printf 'body…\n' | mkb create --vault <vault> --title="Title" --tag k8s --tag ops)
 
 # update — overwrites the WHOLE body+title; read-modify-write (see write safety)
 mkb get --vault <vault> "$id" > /tmp/b.md      # 1. read

@@ -320,10 +320,25 @@ impl<I: Index> SyncEngine<I> {
 
     /// Create a new block from `body` (+ optional title), writing `blocks/<ulid>.md`. Returns
     /// the new block id. Frontmatter tags start empty; inline `#tags` in the body still apply.
+    /// To classify a block at birth, use [`create_block_with_tags`](Self::create_block_with_tags).
     pub fn create_block(&mut self, title: Option<&str>, body: &str) -> Result<BlockId, IndexError> {
+        self.create_block_with_tags(title, &[], body)
+    }
+
+    /// Create a new block that is **born tagged** — the same write as
+    /// [`create_block`](Self::create_block), but with its managed frontmatter tags set in the single
+    /// initial write instead of a follow-up `set_tags`. That matters beyond convenience: it closes
+    /// the window in which the block exists, and is indexed, untagged. `tags` are normalized by
+    /// `write_block`, so an empty slice is exactly equivalent to creating an untagged block.
+    pub fn create_block_with_tags(
+        &mut self,
+        title: Option<&str>,
+        tags: &[String],
+        body: &str,
+    ) -> Result<BlockId, IndexError> {
         let id = BlockId::generate();
         let now = crate::clock::now_rfc3339();
-        let source = write_block(title, &[], false, Some(now.as_str()), &[], body);
+        let source = write_block(title, tags, false, Some(now.as_str()), &[], body);
         self.write_file(&id, &source)?;
         self.ingest(id.clone(), &source)?;
         self.record_hash(&id, hash_bytes(source.as_bytes()))?;
@@ -457,17 +472,12 @@ impl<I: Index> SyncEngine<I> {
         let body = existing.body.clone();
         let locked = existing.locked;
         let props = existing.props.clone();
-        let mut clean: Vec<String> = Vec::new();
-        for t in tags {
-            let t = t.trim();
-            if !t.is_empty() && !clean.iter().any(|x| x.eq_ignore_ascii_case(t)) {
-                clean.push(t.to_string());
-            }
-        }
         let now = crate::clock::now_rfc3339();
+        // Normalization (trim / drop empties / case-insensitive dedup) is `write_block`'s job — the
+        // one choke point every writer shares — so this passes the caller's list straight through.
         let source = write_block(
             title.as_deref(),
-            &clean,
+            tags,
             locked,
             Some(now.as_str()),
             &props,
@@ -1042,6 +1052,61 @@ mod tests {
         assert!(after.contains("tags: [k8s, ops]"), "tags dropped:\n{after}");
         assert_eq!(e.vault().block(&id).unwrap().fm_tags, vec!["k8s", "ops"]);
         assert_eq!(e.vault().block(&id).unwrap().body, "edited body\n");
+    }
+
+    #[test]
+    fn create_block_with_tags_writes_them_in_the_initial_write() {
+        let (dir, mut e) = engine();
+        let id = e
+            .create_block_with_tags(Some("Note"), &["k8s".into(), "ops".into()], "body\n")
+            .unwrap();
+        // The very first file written already carries the tags — no untagged intermediate state,
+        // which is the whole point over create + set_tags.
+        let on_disk = std::fs::read_to_string(dir.path().join(format!("blocks/{id}.md"))).unwrap();
+        assert!(on_disk.contains("tags: [k8s, ops]"), "got:\n{on_disk}");
+        assert_eq!(e.vault().block(&id).unwrap().fm_tags, vec!["k8s", "ops"]);
+        assert_eq!(e.vault().block(&id).unwrap().body, "body\n");
+        assert_eq!(e.vault().block(&id).unwrap().title.as_deref(), Some("Note"));
+    }
+
+    #[test]
+    fn create_block_with_tags_normalizes_like_set_tags() {
+        let (_dir, mut e) = engine();
+        // Same normalization contract as set_tags: trimmed, empties dropped, case-insensitive
+        // dedup keeping the first spelling. Both routes go through write_block.
+        let id = e
+            .create_block_with_tags(
+                None,
+                &["  a ".into(), "A".into(), "".into(), "b".into()],
+                "x\n",
+            )
+            .unwrap();
+        assert_eq!(e.vault().block(&id).unwrap().fm_tags, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn create_block_with_no_tags_matches_plain_create() {
+        let (dir, mut e) = engine();
+        // An empty tag slice must be exactly today's untagged create: pure body, no frontmatter
+        // tags key at all (so the additive API can't change existing behavior).
+        let tagged = e.create_block_with_tags(None, &[], "same\n").unwrap();
+        let plain = e.create_block(None, "same\n").unwrap();
+        let a = std::fs::read_to_string(dir.path().join(format!("blocks/{tagged}.md"))).unwrap();
+        let b = std::fs::read_to_string(dir.path().join(format!("blocks/{plain}.md"))).unwrap();
+        assert!(!a.contains("tags:"), "unexpected tags key:\n{a}");
+        assert_eq!(
+            e.vault().block(&tagged).unwrap().fm_tags,
+            Vec::<String>::new()
+        );
+        // Identical modulo the per-block `updated` stamp both writes carry.
+        assert_eq!(
+            a.lines()
+                .filter(|l| !l.starts_with("updated:"))
+                .collect::<Vec<_>>(),
+            b.lines()
+                .filter(|l| !l.starts_with("updated:"))
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]

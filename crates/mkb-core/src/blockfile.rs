@@ -55,12 +55,29 @@ pub fn parse_block(id: BlockId, source: &str) -> Block {
     }
 }
 
+/// Normalize a managed tag list to exactly what mkb stores: each tag trimmed, empties dropped, and
+/// duplicates removed case-insensitively (first spelling wins). This is the **single** definition of
+/// a clean tag set — every write path routes through it via [`write_block`], so a tag list reaches
+/// disk the same way whether it came from `set_tags`, block creation, or any later writer.
+pub fn normalize_tags(tags: &[String]) -> Vec<String> {
+    let mut clean: Vec<String> = Vec::with_capacity(tags.len());
+    for t in tags {
+        let t = t.trim();
+        if !t.is_empty() && !clean.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+            clean.push(t.to_string());
+        }
+    }
+    clean
+}
+
 /// Serialize a block's managed metadata + body back into file text. Frontmatter is emitted only
 /// when there is metadata mkb manages: a `title:`, `tags:`, the `locked:` flag, an `updated:`
 /// timestamp, and/or one or more block `props`. `updated` is the system-stamped last-modified time
 /// (RFC 3339); `created` is *never* written — it is decoded from the block's ULID id. Inline
 /// `#hashtag` mentions live in the body and are not re-emitted. `tags` are the managed tags; pass
-/// an empty slice for none. `locked` emits `locked: true` (omitted when false). `props` are
+/// an empty slice for none — they are normalized on the way out (trimmed, empties dropped,
+/// case-insensitive duplicates removed) by [`normalize_tags`], so no caller can write a dirty or
+/// duplicated tag set. `locked` emits `locked: true` (omitted when false). `props` are
 /// arbitrary scalar `key: value` pairs emitted after the managed keys; injection-unsafe or
 /// managed-named keys are skipped (`set_props` rejects them up front).
 pub fn write_block(
@@ -73,11 +90,7 @@ pub fn write_block(
 ) -> String {
     let title = title.map(str::trim).filter(|t| !t.is_empty());
     let updated = updated.map(str::trim).filter(|u| !u.is_empty());
-    let clean_tags: Vec<&str> = tags
-        .iter()
-        .map(|t| t.trim())
-        .filter(|t| !t.is_empty())
-        .collect();
+    let clean_tags = normalize_tags(tags);
     let clean_props: Vec<(&str, &str)> = props
         .iter()
         .map(|(k, v)| (k.trim(), v.as_str()))

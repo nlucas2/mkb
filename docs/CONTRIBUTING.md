@@ -427,14 +427,15 @@ transparently respawns it — at most a brief cold start.
     Note: `search` returns full block bodies by default (body truncation is opt-in via
     `MKB_MCP_SEARCH_SNIPPET`), so a corpus audit sweep already has the text it needs.
 
-- **`create_block` — accept optional tags** *(planned)*: creating a tagged block currently takes two
-  round-trips (`create_block` then `set_tags`), because the create path hardcodes an empty tag set:
-  `SyncEngine::create_block` calls `write_block(title, &[], …)`, and neither `Service::create_block`
-  nor `Request::CreateBlock { title, body }` carries tags. That is pure friction for the AI client,
-  which knows the tags at creation time, and it leaves a window where the block is indexed untagged.
-  Thread an optional `tags` through the one shared path — `SyncEngine` → `Service` → the protocol
-  `Request` → the MCP tool schema and the CLI `create` — so a block can be born fully classified in
-  one write. Omitted `tags` must stay equivalent to today's empty set (no wire break for old clients).
+- **`create_block` — accept optional tags** *(shipped)*: creating a tagged block used to take two
+  round-trips (`create_block` then `set_tags`), because the create path hardcoded an empty tag set.
+  A block can now be **born classified**: `create_block_with_tags` runs through the one shared path
+  (`SyncEngine` → `Service` → `Request::CreateBlock { tags }` → the MCP `tags` argument and the CLI's
+  repeatable `--tag`), closing the window in which the block existed and was indexed untagged. The
+  field is additive on the wire (`#[serde(default)]`), so a client that omits it creates an untagged
+  block exactly as before — covered by a round-trip test and verified against a live daemon. Tag
+  normalization (trim, drop empties, case-insensitive dedup) was hoisted out of `set_tags` into
+  `write_block` as `normalize_tags`, so every writer now shares one definition of a clean tag set.
 - **Write tools — reject unknown parameters instead of ignoring them** *(planned)*: `build_request`
   in `mkb-mcp` maps arguments by hand-rolled `args.get("…")` lookups, so **any key it doesn't
   explicitly read is silently discarded** — a misspelled or hallucinated parameter returns a cheerful

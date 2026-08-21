@@ -145,12 +145,17 @@ pub enum Request {
     },
     /// Dangling links (unresolved targets) across the vault — for the health view.
     Dangling,
-    /// Create a new block (optional title + body). Returns the new id.
+    /// Create a new block (optional title + body, optional managed tags). Returns the new id.
     CreateBlock {
         /// Optional title.
         title: Option<String>,
         /// Markdown body.
         body: String,
+        /// Managed frontmatter tags to set in the same write. Defaults to empty, so a client that
+        /// omits the field (including one built before tags existed here) creates an untagged
+        /// block exactly as before — the field is additive on the wire.
+        #[serde(default)]
+        tags: Vec<String>,
     },
     /// Import a binary asset (image, etc.) into the vault's `assets/` directory. The bytes are
     /// base64-encoded so they travel as a single JSON string within the line-length cap.
@@ -611,9 +616,9 @@ fn handle<I: Index>(
         Request::LinksFrom { id } => Response::Links(service.links_from(ctx, &id).map_err(to_str)?),
         Request::Backlinks { id } => Response::Links(service.backlinks(ctx, &id).map_err(to_str)?),
         Request::Dangling => Response::Links(service.dangling_links(ctx).map_err(to_str)?),
-        Request::CreateBlock { title, body } => Response::BlockId(
+        Request::CreateBlock { title, body, tags } => Response::BlockId(
             service
-                .create_block(ctx, title.as_deref(), &body)
+                .create_block_with_tags(ctx, title.as_deref(), &tags, &body)
                 .map_err(to_str)?,
         ),
         Request::AddAsset { name, data_base64 } => {
@@ -1206,9 +1211,21 @@ impl Client {
 
     /// Convenience: create a block.
     pub fn create_block(&self, title: Option<&str>, body: &str) -> io::Result<BlockId> {
+        self.create_block_with_tags(title, body, Vec::new())
+    }
+
+    /// Convenience: create a block with its managed tags set in the same write (one round-trip
+    /// instead of `create_block` + `set_tags`). An empty `tags` is equivalent to `create_block`.
+    pub fn create_block_with_tags(
+        &self,
+        title: Option<&str>,
+        body: &str,
+        tags: Vec<String>,
+    ) -> io::Result<BlockId> {
         match self.call(&Request::CreateBlock {
             title: title.map(str::to_string),
             body: body.to_string(),
+            tags,
         })? {
             Response::BlockId(id) => Ok(id),
             other => Err(unexpected(other)),
@@ -1557,6 +1574,7 @@ mod tests {
             Request::CreateBlock {
                 title: None,
                 body: "b".into(),
+                tags: Vec::new(),
             },
             Request::UpdateBlock {
                 id: id.clone(),
@@ -1629,10 +1647,38 @@ mod tests {
         let req = Request::CreateBlock {
             title: Some("T".into()),
             body: "hello".into(),
+            tags: Vec::new(),
         };
         let line = encode_request(&req).unwrap();
         let decoded: Request = serde_json::from_str(line.trim_end()).unwrap();
         assert!(matches!(decoded, Request::CreateBlock { .. }));
+    }
+
+    #[test]
+    fn create_block_tags_are_wire_backward_compatible() {
+        // A create_block line from a client built before `tags` existed has no such key. It must
+        // still decode, as an untagged create — the field is additive, never a breaking change.
+        let old: Request =
+            serde_json::from_str(r#"{"op":"create_block","title":"T","body":"hello"}"#).unwrap();
+        match old {
+            Request::CreateBlock { title, body, tags } => {
+                assert_eq!(title.as_deref(), Some("T"));
+                assert_eq!(body, "hello");
+                assert!(tags.is_empty(), "absent tags must default to none");
+            }
+            other => panic!("expected create_block, got {other:?}"),
+        }
+        // And a new client's tags survive the round trip.
+        let line = encode_request(&Request::CreateBlock {
+            title: None,
+            body: "b".into(),
+            tags: vec!["k8s".into(), "ops".into()],
+        })
+        .unwrap();
+        match serde_json::from_str::<Request>(line.trim_end()).unwrap() {
+            Request::CreateBlock { tags, .. } => assert_eq!(tags, vec!["k8s", "ops"]),
+            other => panic!("expected create_block, got {other:?}"),
+        }
     }
 
     #[test]
@@ -1678,6 +1724,7 @@ mod tests {
             Request::CreateBlock {
                 title: Some("Q".into()),
                 body: "StormEvents | take 10".into(),
+                tags: Vec::new(),
             },
         ) {
             Response::BlockId(id) => id,
@@ -1705,6 +1752,7 @@ mod tests {
             Request::CreateBlock {
                 title: None,
                 body: "hello".into(),
+                tags: Vec::new(),
             },
         );
         match dispatch(&mut svc, &ctx, Request::Status) {
@@ -1727,6 +1775,7 @@ mod tests {
             Request::CreateBlock {
                 title: Some("T".into()),
                 body: "the quick brown fox jumps".into(),
+                tags: Vec::new(),
             },
         ) {
             Response::BlockId(id) => id,
@@ -1819,6 +1868,7 @@ mod tests {
             Request::CreateBlock {
                 title: None,
                 body: "![p](assets/used.png)".into(),
+                tags: Vec::new(),
             },
         );
         match dispatch(&mut svc, &ctx, Request::OrphanAssets) {
@@ -1865,6 +1915,7 @@ mod tests {
             Request::CreateBlock {
                 title: None,
                 body: "A".into(),
+                tags: Vec::new(),
             },
         ) {
             Response::BlockId(id) => id,
@@ -1876,6 +1927,7 @@ mod tests {
             Request::CreateBlock {
                 title: None,
                 body: "B".into(),
+                tags: Vec::new(),
             },
         ) {
             Response::BlockId(id) => id,

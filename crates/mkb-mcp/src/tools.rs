@@ -107,12 +107,17 @@ pub fn all_tool_definitions() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "create_block",
-            description: "Create a new block (optional title + Markdown body). Returns the new block id.",
+            description: "Create a new block (optional title + Markdown body, optional tags). Returns the new block id. Pass `tags` to classify the block in this same call — no follow-up set_tags needed.",
             schema: json!({
                 "type": "object",
                 "properties": {
                     "title": {"type": "string"},
-                    "body": {"type": "string"}
+                    "body": {"type": "string"},
+                    "tags": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Managed tags to set on the new block (omit for none)"
+                    }
                 },
                 "required": ["body"]
             }),
@@ -272,6 +277,15 @@ pub fn build_request(name: &str, args: &Value) -> Result<Request, String> {
         let v = s(key).ok_or_else(|| format!("missing required argument: {key}"))?;
         BlockId::parse(&v).map_err(|_| format!("invalid block id for {key}: {v}"))
     };
+    // An optional array-of-strings argument (`tags`, …). `None` distinguishes "absent" from "an
+    // empty array", which matters for set_tags: absent is an error, `[]` deliberately clears.
+    let str_list = |key: &str| -> Option<Vec<String>> {
+        args.get(key).and_then(|v| v.as_array()).map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+    };
 
     Ok(match name {
         "search" => {
@@ -376,6 +390,7 @@ pub fn build_request(name: &str, args: &Value) -> Result<Request, String> {
         "create_block" => Request::CreateBlock {
             title: s("title"),
             body: req_s("body")?,
+            tags: str_list("tags").unwrap_or_default(),
         },
         "update_block" => Request::UpdateBlock {
             id: req_id("id")?,
@@ -405,15 +420,7 @@ pub fn build_request(name: &str, args: &Value) -> Result<Request, String> {
         "delete_block" => Request::DeleteBlock { id: req_id("id")? },
         "set_tags" => Request::SetTags {
             id: req_id("id")?,
-            tags: args
-                .get("tags")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str().map(String::from))
-                        .collect()
-                })
-                .ok_or_else(|| "missing required argument: tags".to_string())?,
+            tags: str_list("tags").ok_or_else(|| "missing required argument: tags".to_string())?,
         },
         "set_props" => Request::SetProps {
             id: req_id("id")?,
@@ -787,10 +794,22 @@ mod tests {
     fn create_block_maps_title_and_body() {
         let args = json!({"title": "T", "body": "hi"});
         match build_request("create_block", &args).unwrap() {
-            Request::CreateBlock { title, body } => {
+            Request::CreateBlock { title, body, tags } => {
                 assert_eq!(title.as_deref(), Some("T"));
                 assert_eq!(body, "hi");
+                // Tags are optional: omitting them creates an untagged block, as before.
+                assert!(tags.is_empty());
             }
+            _ => panic!("expected create_block"),
+        }
+    }
+
+    #[test]
+    fn create_block_maps_optional_tags() {
+        // The point of the argument: classify at creation, no set_tags round-trip.
+        let args = json!({"title": "T", "body": "hi", "tags": ["k8s", "ops"]});
+        match build_request("create_block", &args).unwrap() {
+            Request::CreateBlock { tags, .. } => assert_eq!(tags, vec!["k8s", "ops"]),
             _ => panic!("expected create_block"),
         }
     }

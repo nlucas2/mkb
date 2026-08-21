@@ -1,7 +1,7 @@
 ---
 title: "Skill: MCP surface"
 tags: [skill/surface, mcp]
-updated: 2026-07-02T06:45:40Z
+updated: 2026-08-21T01:36:18Z
 ---
 
 ## The MCP tool surface
@@ -21,7 +21,9 @@ block lives (lineage: its root page(s) and the blocks that embed it) and its rel
 folds in what used to be separate render / line-range / backlinks / links tools. Plus `list_blocks`
 (`roots_only: true` for just top-level pages) and `list_tags`.
 
-**Write:** `create_block` (title?, body); `update_block` (id, title?, body - overwrites the whole
+**Write:** `create_block` (title?, body, tags? — pass `tags` to classify the new block in the same
+call, so no `set_tags` round-trip and no window where the block is indexed untagged);
+`update_block` (id, title?, body - overwrites the whole
 body; omit/empty `title` keeps it; refused if it empties or guts the block unless `force`);
 `replace_in_block` (id, old, new, expect_count? - targeted partial edit, no need to resend the
 body; a stale/ambiguous anchor is a safe no-op); `append_to_block` (id, text - add to the end on a

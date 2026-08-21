@@ -592,8 +592,22 @@ impl<I: Index> Service<I> {
         title: Option<&str>,
         body: &str,
     ) -> Result<BlockId, IndexError> {
+        self.create_block_with_tags(ctx, title, &[], body)
+    }
+
+    /// Create a new block with its managed tags set in the same write — so a caller that already
+    /// knows the block's tags (an AI client classifying as it writes) needs one call, not a
+    /// `create_block` + `set_tags` round-trip that briefly indexes the block untagged. Passing an
+    /// empty `tags` slice is exactly equivalent to [`create_block`](Self::create_block).
+    pub fn create_block_with_tags(
+        &mut self,
+        ctx: &RequestContext,
+        title: Option<&str>,
+        tags: &[String],
+        body: &str,
+    ) -> Result<BlockId, IndexError> {
         ctx.authorize(Capability::Write)?;
-        self.engine.create_block(title, body)
+        self.engine.create_block_with_tags(title, tags, body)
     }
 
     /// List orphaned assets — files under `assets/` referenced by no block. Read-only.
@@ -1681,6 +1695,26 @@ mod tests {
     /// the *agent* scope (read + write, no lock management).
     fn app() -> RequestContext {
         RequestContext::local_app()
+    }
+
+    #[test]
+    fn create_block_with_tags_is_write_gated_and_sets_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut svc = service(dir.path());
+        let ctx = RequestContext::local();
+        let id = svc
+            .create_block_with_tags(&ctx, Some("Note"), &["k8s".into(), "ops".into()], "body")
+            .unwrap();
+        assert_eq!(
+            svc.get_block(&ctx, &id).unwrap().unwrap().tags,
+            vec!["k8s", "ops"]
+        );
+        // The tagged create is a write like any other: an unauthenticated remote caller (empty
+        // scope) must be refused, exactly as plain create_block is.
+        let denied = RequestContext::remote("someone");
+        assert!(svc
+            .create_block_with_tags(&denied, None, &["x".into()], "body")
+            .is_err());
     }
 
     #[test]

@@ -204,6 +204,10 @@ enum Command {
         /// Optional block title.
         #[arg(long)]
         title: Option<String>,
+        /// Managed tag to set on the new block; repeat for several (`--tag k8s --tag ops`).
+        /// Saves a follow-up `set-tags` — the block is created already classified.
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
     },
     /// Overwrite a block's title + body (body from stdin).
     Update {
@@ -439,7 +443,7 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Graph(args) => cmd_graph(g, &args),
         Command::Conflicts => cmd_conflicts(g),
         Command::Assets { prune } => cmd_assets(g, prune),
-        Command::Create { title } => cmd_create(g, title.as_deref()),
+        Command::Create { title, tags } => cmd_create(g, title.as_deref(), tags),
         Command::Update { id, title, force } => cmd_update(g, &id, title.as_deref(), force),
         Command::Replace {
             id,
@@ -948,10 +952,12 @@ fn cmd_assets(g: &GlobalArgs, prune: bool) -> Result<(), String> {
 
 // ---------- writes ----------
 
-fn cmd_create(g: &GlobalArgs, title: Option<&str>) -> Result<(), String> {
+fn cmd_create(g: &GlobalArgs, title: Option<&str>, tags: Vec<String>) -> Result<(), String> {
     let c = g.connect()?;
     let body = read_stdin()?;
-    let id = c.create_block(title, &body).map_err(|e| e.to_string())?;
+    let id = c
+        .create_block_with_tags(title, &body, tags)
+        .map_err(|e| e.to_string())?;
     println!("{id}");
     Ok(())
 }

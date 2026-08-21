@@ -1,6 +1,6 @@
 ---
 title: "Usage: Core Commands (CLI)"
-updated: 2026-07-17T23:28:52Z
+updated: 2026-08-21T01:36:10Z
 ---
 
 ## Core Commands (CLI)
@@ -20,7 +20,9 @@ The CLI offers the full surface of mkb for terminal users and script automation.
 ### Writes
 *Write commands that set a body read from `stdin`.*
 
-- `echo "body" | mkb create --title "Title"` — creates a block and prints the new `<id>`.
+- `echo "body" | mkb create --title "Title"` — creates a block and prints the new `<id>`. Add
+  `--tag foo --tag bar` (repeatable) to set the block’s tags in that same write, rather than a
+  follow-up `set-tags`.
 - `mkb update <id> < file.md` — completely overwrites the block's body with the input.
 - `mkb append <id>` — adds text to the end of a block.
 - `mkb replace <id> --old "bad" --new "good"` — surgical targeted edit; fails if the old text isn't a unique match.
