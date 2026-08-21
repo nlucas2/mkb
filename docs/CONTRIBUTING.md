@@ -427,6 +427,44 @@ transparently respawns it — at most a brief cold start.
     Note: `search` returns full block bodies by default (body truncation is opt-in via
     `MKB_MCP_SEARCH_SNIPPET`), so a corpus audit sweep already has the text it needs.
 
+- **`create_block` — accept optional tags** *(planned)*: creating a tagged block currently takes two
+  round-trips (`create_block` then `set_tags`), because the create path hardcodes an empty tag set:
+  `SyncEngine::create_block` calls `write_block(title, &[], …)`, and neither `Service::create_block`
+  nor `Request::CreateBlock { title, body }` carries tags. That is pure friction for the AI client,
+  which knows the tags at creation time, and it leaves a window where the block is indexed untagged.
+  Thread an optional `tags` through the one shared path — `SyncEngine` → `Service` → the protocol
+  `Request` → the MCP tool schema and the CLI `create` — so a block can be born fully classified in
+  one write. Omitted `tags` must stay equivalent to today's empty set (no wire break for old clients).
+- **Write tools — reject unknown parameters instead of ignoring them** *(planned)*: `build_request`
+  in `mkb-mcp` maps arguments by hand-rolled `args.get("…")` lookups, so **any key it doesn't
+  explicitly read is silently discarded** — a misspelled or hallucinated parameter returns a cheerful
+  success having done something other than what was asked. It is worst on the write tools, where the
+  silent drop is a *data* outcome: `create_block` with a `tags` argument (the very thing the entry
+  above adds) today creates an untagged block and reports success. Validate each call's arguments
+  against that tool's declared JSON-Schema `properties` and fail with an explicit "unknown parameter
+  `x` (did you mean `y`?)" instead. Keep it strict for writes; the same check is desirable for reads.
+- **Desktop app — back button for block navigation** *(planned)*: `openBlock(id)` just assigns
+  `active = id` — there is **no history stack anywhere in the UI**, so following an embed, a backlink,
+  or a search hit is a one-way trip; the only way back is to find the previous block again by hand.
+  This punishes exactly the graph-shaped browsing mkb is built around. Keep a per-session navigation
+  history (blocks *and* the graph/search views, which share the `currentView` switch) and add a back
+  control — with the platform-native gestures wired to it (mouse button 4, ⌘/Alt+←) and a forward
+  step for a reversed step-back.
+- **Desktop app — filter the graph view by search results** *(planned)*: the graph's only filters are
+  the static legend toggles (`vRoot`, `vLinked`, `vTags`); it always draws the whole vault, which is
+  where the layout gets unreadable as a vault grows. Worse, the search box and the graph are mutually
+  exclusive views — `runSearch` replaces the main pane outright, so searching *leaves* the graph.
+  Let a search scope the graph instead: restrict it to the matching blocks (plus, optionally, their
+  immediate neighbours for context), so "show me how these results connect" becomes possible. This is
+  the payoff case for search provenance and for the transclusion-vs-reference edge work above.
+- **Desktop app — filter the pages list by search results** *(planned)*: `renderNav` always renders
+  the full index (`roots` / `hierTree` / `groupTree`); the search box never touches it, and instead
+  takes over the main pane. So a user who searches to *locate* a page loses the sidebar's structural
+  context (hierarchy, groups) at the exact moment they want it. Make the search box also filter the
+  sidebar — matching blocks kept, ancestors retained so the tree stays navigable — so search narrows
+  the list a user is already reading rather than replacing the pane. Pairs with the graph filter
+  above: one query, every view scoped to it.
+
 ## Working rules
 
 These are mandatory; the canonical copy is [AGENTS.md](../AGENTS.md), generated from the same
