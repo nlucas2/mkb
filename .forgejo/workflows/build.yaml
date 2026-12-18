@@ -194,9 +194,22 @@ jobs:
 
       - name: Install toolchain (rust + llvm + cargo-xwin + tauri + nsis)
         run: |
+          set -eux
           apt-get update -qq
           # nsis provides makensis for the Tauri Windows installer (built on Linux).
-          apt-get install -y -qq curl ca-certificates clang llvm lld zip jq nsis
+          apt-get install -y -qq curl ca-certificates clang llvm lld zip unzip jq nsis
+          # Tauri's generated installer.nsi includes "Win\RestartManager.nsh", which only
+          # ships in Tauri's own NSIS distribution (the Debian `nsis` 3.08 package lacks it).
+          # Download that distribution and overlay its Include/ tree onto the system NSIS so
+          # the Linux makensis can resolve the include. The zip is a Windows build, so we keep
+          # the system makensis as the compiler and only borrow its headers.
+          NSIS_DIST_URL="https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip"
+          curl -sSL -o /tmp/nsis-dist.zip "$NSIS_DIST_URL"
+          unzip -q /tmp/nsis-dist.zip -d /tmp/nsis-dist
+          SYS_NGIS="/usr/share/nsis"
+          cp -a /tmp/nsis-dist/nsis-3.13/Include/. "$SYS_NGIS/Include/"
+          # Sanity check: the include we were missing must now be present.
+          test -f "$SYS_NGIS/Include/Win/RestartManager.nsh"
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
             | sh -s -- -y --default-toolchain stable --profile minimal
           . "$HOME/.cargo/env"
