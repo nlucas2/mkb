@@ -12,35 +12,38 @@
 all-features = false
 
 [advisories]
-# Real vulnerabilities fail the check (the default). The entries below are
-# *unmaintained*/*unsound* advisories on transitive crates we don't control —
-# almost all from Tauri's Linux GTK3 stack, which isn't even compiled on
-# macOS/Windows. They're acknowledged here (not silenced globally) so a NEW
-# advisory on anything else still trips the gate.
+# Real vulnerabilities fail the check (the default). Historically this list
+# acknowledged *unmaintained*/*unsound* advisories on transitive crates (Tauri's
+# Linux GTK3 stack, the `unic-*` Unicode crates, `paste`). Since the 2026-12
+# dependency refresh none of those crates are in either tree anymore, so the
+# acknowledges below are kept as a documented, ready-to-re-enable policy rather
+# than dead weight — cargo-deny reports unused ignores as warnings, not errors.
+#
+# If a GTK/unic/paste advisory ever resurfaces, uncomment the matching line.
 ignore = [
     # --- workspace ---
     { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained; transitive proc-macro, no replacement yet" },
 
     # --- desktop app: Tauri's Linux GTK3 bindings (unmaintained upstream; Linux-only) ---
-    { id = "RUSTSEC-2024-0411", reason = "gdkwayland-sys: unmaintained gtk3 binding (Tauri, Linux-only)" },
-    { id = "RUSTSEC-2024-0412", reason = "gdk: unmaintained gtk3 binding (Tauri, Linux-only)" },
-    { id = "RUSTSEC-2024-0413", reason = "atk: unmaintained gtk3 binding (Tauri, Linux-only)" },
-    { id = "RUSTSEC-2024-0414", reason = "gdkx11-sys: unmaintained gtk3 binding (Tauri, Linux-only)" },
-    { id = "RUSTSEC-2024-0415", reason = "gtk: unmaintained gtk3 binding (Tauri, Linux-only)" },
-    { id = "RUSTSEC-2024-0416", reason = "atk-sys: unmaintained gtk3 binding (Tauri, Linux-only)" },
-    { id = "RUSTSEC-2024-0417", reason = "gdkx11: unmaintained gtk3 binding (Tauri, Linux-only)" },
-    { id = "RUSTSEC-2024-0418", reason = "gdk-sys: unmaintained gtk3 binding (Tauri, Linux-only)" },
-    { id = "RUSTSEC-2024-0419", reason = "gtk3-macros: unmaintained gtk3 binding (Tauri, Linux-only)" },
-    { id = "RUSTSEC-2024-0420", reason = "gtk-sys: unmaintained gtk3 binding (Tauri, Linux-only)" },
-    { id = "RUSTSEC-2024-0429", reason = "glib: unsound VariantStrIter iterator impl (Tauri/Linux path we don't hit)" },
+    # { id = "RUSTSEC-2024-0411", reason = "gdkwayland-sys: unmaintained gtk3 binding (Tauri, Linux-only)" },
+    # { id = "RUSTSEC-2024-0412", reason = "gdk: unmaintained gtk3 binding (Tauri, Linux-only)" },
+    # { id = "RUSTSEC-2024-0413", reason = "atk: unmaintained gtk3 binding (Tauri, Linux-only)" },
+    # { id = "RUSTSEC-2024-0414", reason = "gdkx11-sys: unmaintained gtk3 binding (Tauri, Linux-only)" },
+    # { id = "RUSTSEC-2024-0415", reason = "gtk: unmaintained gtk3 binding (Tauri, Linux-only)" },
+    # { id = "RUSTSEC-2024-0416", reason = "atk-sys: unmaintained gtk3 binding (Tauri, Linux-only)" },
+    # { id = "RUSTSEC-2024-0417", reason = "gdkx11: unmaintained gtk3 binding (Tauri, Linux-only)" },
+    # { id = "RUSTSEC-2024-0418", reason = "gdk-sys: unmaintained gtk3 binding (Tauri, Linux-only)" },
+    # { id = "RUSTSEC-2024-0419", reason = "gtk3-macros: unmaintained gtk3 binding (Tauri, Linux-only)" },
+    # { id = "RUSTSEC-2024-0420", reason = "gtk-sys: unmaintained gtk3 binding (Tauri, Linux-only)" },
+    # { id = "RUSTSEC-2024-0429", reason = "glib: unsound VariantStrIter iterator impl (Tauri/Linux path we don't hit)" },
 
     # --- desktop app: other unmaintained transitive crates ---
-    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error: unmaintained; build-time transitive" },
-    { id = "RUSTSEC-2025-0075", reason = "unic-char-range: unmaintained; transitive Unicode crate" },
-    { id = "RUSTSEC-2025-0080", reason = "unic-common: unmaintained; transitive Unicode crate" },
-    { id = "RUSTSEC-2025-0081", reason = "unic-char-property: unmaintained; transitive Unicode crate" },
-    { id = "RUSTSEC-2025-0098", reason = "unic-ucd-version: unmaintained; transitive Unicode crate" },
-    { id = "RUSTSEC-2025-0100", reason = "unic-ucd-ident: unmaintained; transitive Unicode crate" },
+    # { id = "RUSTSEC-2024-0370", reason = "proc-macro-error: unmaintained; build-time transitive" },
+    # { id = "RUSTSEC-2025-0075", reason = "unic-char-range: unmaintained; transitive Unicode crate" },
+    # { id = "RUSTSEC-2025-0080", reason = "unic-common: unmaintained; transitive Unicode crate" },
+    # { id = "RUSTSEC-2025-0081", reason = "unic-char-property: unmaintained; transitive Unicode crate" },
+    # { id = "RUSTSEC-2025-0098", reason = "unic-ucd-version: unmaintained; transitive Unicode crate" },
+    # { id = "RUSTSEC-2025-0100", reason = "unic-ucd-ident: unmaintained; transitive Unicode crate" },
 ]
 
 [licenses]

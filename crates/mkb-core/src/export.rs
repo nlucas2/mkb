@@ -500,7 +500,7 @@ pub fn merge_path_prop_entries(vault: &Vault, manifest: &mut Manifest) {
         .filter(|e| {
             vault
                 .resolve(&e.block)
-                .map_or(true, |id| !covered_ids.contains(&id))
+                .is_none_or(|id| !covered_ids.contains(&id))
         })
         .collect();
     derived.sort_by(|a, b| a.path.cmp(&b.path));

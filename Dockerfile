@@ -40,18 +40,20 @@ COPY crates/mkb-index/Cargo.toml    crates/mkb-index/
 COPY crates/mkb-embed/Cargo.toml    crates/mkb-embed/
 COPY crates/mkb-protocol/Cargo.toml crates/mkb-protocol/
 COPY crates/mkb-view/Cargo.toml     crates/mkb-view/
+COPY crates/mkb-app-core/Cargo.toml crates/mkb-app-core/
+COPY crates/mkb-web/Cargo.toml      crates/mkb-web/
 COPY crates/mkbd/Cargo.toml         crates/mkbd/
 COPY crates/mkb-mcp/Cargo.toml      crates/mkb-mcp/
 COPY crates/mkb-cli/Cargo.toml      crates/mkb-cli/
 RUN mkdir -p \
         crates/mkb-core/src crates/mkb-index/src crates/mkb-embed/src \
-        crates/mkb-protocol/src crates/mkb-view/src \
+        crates/mkb-protocol/src crates/mkb-view/src crates/mkb-app-core/src crates/mkb-web/src \
         crates/mkbd/src crates/mkb-mcp/src crates/mkb-cli/src \
     && touch \
         crates/mkb-core/src/lib.rs crates/mkb-index/src/lib.rs \
         crates/mkb-embed/src/lib.rs crates/mkb-protocol/src/lib.rs \
-        crates/mkb-view/src/lib.rs \
-    && for b in mkbd mkb-mcp mkb-cli; do echo 'fn main(){}' > crates/$b/src/main.rs; done \
+        crates/mkb-view/src/lib.rs crates/mkb-app-core/src/lib.rs \
+    && for b in mkbd mkb-mcp mkb-cli mkb-web; do echo 'fn main(){}' > crates/$b/src/main.rs; done \
     && mkdir -p crates/mkb-embed/examples \
     && echo 'fn main(){}' > crates/mkb-embed/examples/footprint.rs
 RUN cargo fetch
@@ -92,18 +94,20 @@ COPY crates/mkb-index/Cargo.toml    crates/mkb-index/
 COPY crates/mkb-embed/Cargo.toml    crates/mkb-embed/
 COPY crates/mkb-protocol/Cargo.toml crates/mkb-protocol/
 COPY crates/mkb-view/Cargo.toml     crates/mkb-view/
+COPY crates/mkb-app-core/Cargo.toml crates/mkb-app-core/
+COPY crates/mkb-web/Cargo.toml      crates/mkb-web/
 COPY crates/mkbd/Cargo.toml         crates/mkbd/
 COPY crates/mkb-mcp/Cargo.toml      crates/mkb-mcp/
 COPY crates/mkb-cli/Cargo.toml      crates/mkb-cli/
 RUN mkdir -p \
         crates/mkb-core/src crates/mkb-index/src crates/mkb-embed/src \
-        crates/mkb-protocol/src crates/mkb-view/src \
+        crates/mkb-protocol/src crates/mkb-view/src crates/mkb-app-core/src crates/mkb-web/src \
         crates/mkbd/src crates/mkb-mcp/src crates/mkb-cli/src \
     && touch \
         crates/mkb-core/src/lib.rs crates/mkb-index/src/lib.rs \
         crates/mkb-embed/src/lib.rs crates/mkb-protocol/src/lib.rs \
-        crates/mkb-view/src/lib.rs \
-    && for b in mkbd mkb-mcp mkb-cli; do echo 'fn main(){}' > crates/$b/src/main.rs; done \
+        crates/mkb-view/src/lib.rs crates/mkb-app-core/src/lib.rs \
+    && for b in mkbd mkb-mcp mkb-cli mkb-web; do echo 'fn main(){}' > crates/$b/src/main.rs; done \
     && mkdir -p crates/mkb-embed/examples \
     && echo 'fn main(){}' > crates/mkb-embed/examples/footprint.rs
 RUN cargo fetch
@@ -139,18 +143,20 @@ COPY crates/mkb-index/Cargo.toml    crates/mkb-index/
 COPY crates/mkb-embed/Cargo.toml    crates/mkb-embed/
 COPY crates/mkb-protocol/Cargo.toml crates/mkb-protocol/
 COPY crates/mkb-view/Cargo.toml     crates/mkb-view/
+COPY crates/mkb-app-core/Cargo.toml crates/mkb-app-core/
+COPY crates/mkb-web/Cargo.toml      crates/mkb-web/
 COPY crates/mkbd/Cargo.toml         crates/mkbd/
 COPY crates/mkb-mcp/Cargo.toml      crates/mkb-mcp/
 COPY crates/mkb-cli/Cargo.toml      crates/mkb-cli/
 RUN mkdir -p \
         crates/mkb-core/src crates/mkb-index/src crates/mkb-embed/src \
-        crates/mkb-protocol/src crates/mkb-view/src \
+        crates/mkb-protocol/src crates/mkb-view/src crates/mkb-app-core/src crates/mkb-web/src \
         crates/mkbd/src crates/mkb-mcp/src crates/mkb-cli/src \
     && touch \
         crates/mkb-core/src/lib.rs crates/mkb-index/src/lib.rs \
         crates/mkb-embed/src/lib.rs crates/mkb-protocol/src/lib.rs \
-        crates/mkb-view/src/lib.rs \
-    && for b in mkbd mkb-mcp mkb-cli; do echo 'fn main(){}' > crates/$b/src/main.rs; done \
+        crates/mkb-view/src/lib.rs crates/mkb-app-core/src/lib.rs \
+    && for b in mkbd mkb-mcp mkb-cli mkb-web; do echo 'fn main(){}' > crates/$b/src/main.rs; done \
     && mkdir -p crates/mkb-embed/examples \
     && echo 'fn main(){}' > crates/mkb-embed/examples/footprint.rs
 RUN cargo fetch --target aarch64-unknown-linux-gnu
