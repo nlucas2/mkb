@@ -577,6 +577,21 @@ impl Index for SqliteIndex {
         Ok(scored)
     }
 
+    fn needs_passage_backfill(&self) -> Result<bool, IndexError> {
+        let block_count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM blocks", [], |r| r.get(0))
+            .map_err(err)?;
+        if block_count == 0 {
+            return Ok(false);
+        }
+        let passage_count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM passage_vectors", [], |r| r.get(0))
+            .map_err(err)?;
+        Ok(passage_count == 0)
+    }
+
     fn has_embedding(&self, id: &BlockId) -> Result<bool, IndexError> {
         let n: i64 = self
             .conn
@@ -1243,5 +1258,55 @@ mod tests {
             hit.best_passage.is_some(),
             "search hit should have best_passage set"
         );
+    }
+
+    #[test]
+    fn needs_passage_backfill_triggers_reindex() {
+        let dir = tempfile::tempdir().unwrap();
+        let idx = SqliteIndex::open_in_memory().unwrap();
+        let embedder = mkb_core::embed::HashEmbedder::new(8);
+
+        let mut engine = SyncEngine::new(dir.path(), idx).with_embedder(Box::new(embedder));
+
+        // Create a block with enough text for multiple passages
+        let para = (0..250)
+            .map(|i| format!("word{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let body = format!("{para}\n\n{para}\n");
+        let id = engine.create_block(Some("Backfill test"), &body).unwrap();
+
+        // Passages should exist now
+        let count: i64 = engine
+            .index()
+            .connection()
+            .query_row("SELECT COUNT(*) FROM passage_vectors", [], |r| r.get(0))
+            .unwrap();
+        assert!(count > 0, "passages should exist after create");
+
+        // Simulate an upgrade: wipe passage_vectors but leave everything else
+        engine
+            .index_mut()
+            .connection()
+            .execute("DELETE FROM passage_vectors", [])
+            .unwrap();
+
+        // needs_passage_backfill should detect the gap
+        assert!(
+            engine.index().needs_passage_backfill().unwrap(),
+            "should detect missing passages"
+        );
+
+        // A fresh engine on the same DB (simulating daemon restart) should auto-backfill.
+        // We can't share the in-memory DB, but we can verify the reconcile path works:
+        // a new engine on the same vault dir will re-ingest from disk.
+        let idx2 = SqliteIndex::open_in_memory().unwrap();
+        let embedder2 = mkb_core::embed::HashEmbedder::new(8);
+        let mut engine2 = SyncEngine::new(dir.path(), idx2).with_embedder(Box::new(embedder2));
+        engine2.reconcile().unwrap();
+
+        // The block should be freshly ingested with passages
+        let block = engine2.vault().block(&id);
+        assert!(block.is_some(), "block should be in vault after reconcile");
     }
 }

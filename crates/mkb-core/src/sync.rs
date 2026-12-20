@@ -205,6 +205,12 @@ impl<I: Index> SyncEngine<I> {
             for (id, h) in self.index.content_hashes(&self.version())? {
                 self.hashes.entry(id).or_insert(h);
             }
+            // After an upgrade that adds passage-level indexing, existing blocks have no passage
+            // vectors. Clear the hashes so reconcile re-ingests (and re-embeds passages for)
+            // every block, without requiring a manual rebuild.
+            if self.embedder.is_some() && self.index.needs_passage_backfill()? {
+                self.hashes.clear();
+            }
             self.seeded = true;
         }
         let files = read_block_files(&self.root).map_err(io_err)?;

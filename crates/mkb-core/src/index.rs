@@ -563,6 +563,12 @@ pub trait Index {
         Ok(false)
     }
 
+    /// Whether the index has blocks but no passage vectors yet — signals that a re-ingest is
+    /// needed to backfill passage embeddings after an upgrade.
+    fn needs_passage_backfill(&self) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Persist a block's source-content hash, keyed by a `version` string (the embedder/model id),
     /// so a restarted daemon can skip re-ingesting unchanged blocks. Default: no-op — a
     /// non-persistent index simply forces a full reconcile each start. Must be written *after* the
