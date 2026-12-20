@@ -48,6 +48,7 @@ pub fn load() -> Option<Box<dyn Embedder>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fast::cpu_can_run_onnx;
 
     #[test]
     fn embedded_bytes_are_present_and_plausible() {
@@ -61,7 +62,24 @@ mod tests {
     }
 
     #[test]
+    fn load_degrades_instead_of_sigilling_on_weak_cpu() {
+        // The statically linked onnxruntime SIGILLs the whole process on x86-64 CPUs without
+        // AVX2 (and on amd64 under emulators that lack it). The guard in
+        // `FastEmbedder::from_bytes` must turn that into a clean None — never a crash.
+        if !cpu_can_run_onnx() {
+            assert!(
+                load().is_none(),
+                "load() must degrade to None when the CPU can't run onnxruntime"
+            );
+        }
+    }
+
+    #[test]
     fn vendored_model_embeds_and_is_semantic() {
+        if !cpu_can_run_onnx() {
+            eprintln!("skipping: CPU lacks AVX2 — the statically linked onnxruntime would SIGILL");
+            return;
+        }
         let e = load().expect("vendored model should load");
         assert_eq!(e.dim(), DIM);
         let v = e.embed_one("restart the nginx server").unwrap();

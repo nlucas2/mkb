@@ -13,6 +13,24 @@ use fastembed::{
 };
 use mkb_core::{EmbedError, Embedder};
 
+/// Whether this CPU can run the statically linked onnxruntime at all.
+///
+/// The prebuilt onnxruntime that `ort-download-binaries` links statically requires AVX2 on
+/// x86-64. On a CPU without it — or amd64 under an emulator that doesn't implement AVX2 (e.g.
+/// qemu-user on an ARM host) — the first ONNX call doesn't return an error: it kills the whole
+/// process with SIGILL. Detecting the gap up front turns that crash into a clean `Err`, so
+/// callers degrade to the offline hash embedder instead of taking the process down.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn cpu_can_run_onnx() -> bool {
+    std::arch::is_x86_feature_detected!("avx2")
+}
+
+/// Non-x86-64 builds (e.g. aarch64) of onnxruntime don't need AVX2.
+#[cfg(not(target_arch = "x86_64"))]
+pub(crate) fn cpu_can_run_onnx() -> bool {
+    true
+}
+
 /// A local sentence-embedding model.
 ///
 /// `fastembed`'s `embed` takes `&mut self`, so the model is held behind a [`Mutex`] to
@@ -94,6 +112,12 @@ impl FastEmbedder {
         dim: usize,
         name: &str,
     ) -> Result<Self, EmbedError> {
+        if !cpu_can_run_onnx() {
+            return Err(EmbedError::new(
+                "CPU lacks AVX2: the statically linked onnxruntime would SIGILL the process; \
+                 refusing to load the ONNX model (degrade to the offline hash embedder)",
+            ));
+        }
         let model = UserDefinedEmbeddingModel::new(onnx, tokenizer_files)
             .with_pooling(Pooling::Cls)
             .with_quantization(QuantizationMode::Dynamic);
