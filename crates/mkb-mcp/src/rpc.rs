@@ -8,7 +8,7 @@
 use mkb_protocol::Client;
 use serde_json::{json, Value};
 
-use crate::tools::{build_request, format_response, tool_definitions};
+use crate::tools::{build_request, format_response, search_full_bodies, tool_definitions};
 
 /// The MCP protocol version this server speaks.
 pub const PROTOCOL_VERSION: &str = "2024-11-05";
@@ -75,11 +75,17 @@ fn handle_tool_call(client: &Client, id: Value, msg: &Value) -> Value {
         Ok(r) => r,
         Err(e) => return tool_error(id, &e),
     };
+    // Resolve search's presentation-only `detail` argument before spending a daemon round-trip;
+    // an invalid value is a tool-level error, not a silent fallback.
+    let full_bodies = match search_full_bodies(&args) {
+        Ok(b) => b,
+        Err(e) => return tool_error(id, &e),
+    };
     let response = match client.call(&request) {
         Ok(r) => r,
         Err(e) => return tool_error(id, &format!("daemon error: {e}")),
     };
-    match format_response(&response) {
+    match format_response(&response, full_bodies) {
         Ok(text) => ok(
             id,
             json!({

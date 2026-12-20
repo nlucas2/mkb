@@ -1,7 +1,7 @@
 ---
 title: "README: Roadmap"
 tags: [doc/readme]
-updated: 2026-08-21T02:01:01Z
+updated: 2026-12-20T08:02:00Z
 ---
 
 ## Roadmap
@@ -227,8 +227,9 @@ updated: 2026-08-21T02:01:01Z
       one block and embed it back everywhere.
   - Reconciliation stays **human-approved** (candidates surfaced, not auto-merged): some repetition is
     legitimately contextual, and over-eager merging into tiny generic blocks harms human browsing.
-    Note: `search` returns full block bodies by default (body truncation is opt-in via
-    `MKB_MCP_SEARCH_SNIPPET`), so a corpus audit sweep already has the text it needs.
+    Note: `search` returns snippet-truncated bodies by default (whole bodies via a per-call
+    `detail:"full"` argument, or `MKB_MCP_SEARCH_SNIPPET=0` as the deployment default), so a
+    corpus audit sweep must ask for full bodies.
 
 - **`create_block` — accept optional tags** *(shipped)*: creating a tagged block used to take two
   round-trips (`create_block` then `set_tags`), because the create path hardcoded an empty tag set.

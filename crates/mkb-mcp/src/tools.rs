@@ -58,7 +58,7 @@ pub fn all_tool_definitions() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: "search",
-            description: "Search the knowledge base (keyword + semantic). Each hit is a flat card: the full block (id, title, tags, body, properties, timestamps) plus how it ranked — `score` (the fused keyword+semantic rank, relative to THIS query, not an absolute confidence), `semantic_similarity` (raw cosine ~0..1, present only when a semantic match contributed; comparable across queries, so read this — not score — to judge how close in meaning, then confirm by reading the block), and `keyword_match: true` (present only when the block's text matched the query terms) — plus the root page(s) it lives on. Optional filters: lang, tags, limit, and created/updated date ranges (the staleness/freshness audit — e.g. updated_before to find blocks not touched since a date). Dates are YYYY-MM-DD or RFC 3339. created comes free from each block's id; updated is the last-write time.",
+            description: "Search the knowledge base (keyword + semantic). Each hit is a flat card: block metadata (id, title, tags, properties, timestamps) plus a short body snippet (~160 chars), alongside how it ranked — `score` (the fused keyword+semantic rank, relative to THIS query, not an absolute confidence), `semantic_similarity` (raw cosine ~0..1, present only when a semantic match contributed; comparable across queries, so read this — not score — to judge how close in meaning), and `keyword_match: true` (present only when the block's text matched the query terms) — plus the root page(s) it lives on. Snippets are the default to keep results small: confirm a hit by reading the block with `get_block`, or pass `detail:\"full\"` to return whole bodies here. Optional filters: lang, tags, limit (default 10), and created/updated date ranges (the staleness/freshness audit — e.g. updated_before to find blocks not touched since a date). Dates are YYYY-MM-DD or RFC 3339. created comes free from each block's id; updated is the last-write time.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -66,7 +66,8 @@ pub fn all_tool_definitions() -> Vec<ToolDef> {
                     "lang": {"type": "string", "description": "Restrict to a code-fence language (e.g. kusto)"},
                     "tags": {"type": "array", "items": {"type": "string"}, "description": "Require all of these tags (hierarchical: 'kusto' matches any path where kusto is a whole /-segment, e.g. 'kusto/workersystemstats' or 'a/kusto/b'; 'doc/readme' matches that run anywhere)"},
                     "tags_exact": {"type": "array", "items": {"type": "string"}, "description": "Require all of these tags by EXACT match (no hierarchy; 'kusto' matches only the 'kusto' tag)"},
-                    "limit": {"type": "integer", "description": "Max results (default 50)"},
+                    "limit": {"type": "integer", "description": "Max results (default 10)"},
+                    "detail": {"type": "string", "enum": ["snippet", "full"], "description": "Hit-body size: \"snippet\" (default) truncates each body to a short preview; \"full\" returns whole bodies. When absent, the deployment's MKB_MCP_SEARCH_SNIPPET setting decides."},
                     "created_after": {"type": "string", "description": "Only blocks created on/after this date (YYYY-MM-DD or RFC 3339)"},
                     "created_before": {"type": "string", "description": "Only blocks created before this date"},
                     "updated_after": {"type": "string", "description": "Only blocks last-modified on/after this date"},
@@ -579,7 +580,8 @@ pub fn build_request(name: &str, args: &Value) -> Result<Request, String> {
 }
 
 /// Render a daemon [`Response`] as MCP tool result text (JSON for structured payloads).
-pub fn format_response(resp: &Response) -> Result<String, String> {
+/// `full_bodies` selects whole search-hit bodies (resolved by [`search_full_bodies`]).
+pub fn format_response(resp: &Response, full_bodies: bool) -> Result<String, String> {
     match resp {
         Response::Error { message } => Err(message.clone()),
         Response::Pong => Ok("pong".to_string()),
@@ -603,7 +605,7 @@ pub fn format_response(resp: &Response) -> Result<String, String> {
         }),
         Response::Ids(v) => to_json(v),
         Response::Names(n) => to_json(n),
-        Response::Hits(h) => hits_to_json(h),
+        Response::Hits(h) => hits_to_json(h, full_bodies),
         Response::Block(b) => to_json(b),
         Response::Page(p) => to_json(p),
         // The MCP server never heartbeats or long-polls, but the match must stay exhaustive.
@@ -625,17 +627,38 @@ fn to_json<T: serde::Serialize + ?Sized>(v: &T) -> Result<String, String> {
     serde_json::to_string_pretty(v).map_err(|e| e.to_string())
 }
 
-/// Opt-in: set `MKB_MCP_SEARCH_SNIPPET=1` (or `true`/`yes`) to truncate each hit's body to a short
-/// snippet instead of returning the full block. Off by default — at the current corpus scale full
-/// bodies are cheap, and truncating discards context the agent usually wants; this is only a guard
-/// for pathologically large blocks or large result sets.
+/// Deployment-level default for hit-body serialization: snippets are ON by default (search results
+/// are the main context consumer for AI clients), so set `MKB_MCP_SEARCH_SNIPPET=0` (or
+/// `false`/`no`) to make full bodies the default instead. A per-call `detail:"full"` argument
+/// always wins over this default.
 fn search_snippet_enabled() -> bool {
     std::env::var(mkb_protocol::env::SEARCH_SNIPPET)
         .map(|v| {
             let v = v.trim().to_ascii_lowercase();
             !(v.is_empty() || v == "0" || v == "false" || v == "no")
         })
-        .unwrap_or(false)
+        .unwrap_or(true)
+}
+
+/// Resolve how a `search` call serializes hit bodies, returning `true` for full bodies: an
+/// explicit `detail` argument wins; otherwise fall back to the deployment default. Invalid values
+/// are rejected, not silently ignored.
+pub fn search_full_bodies(args: &Value) -> Result<bool, String> {
+    search_full_bodies_with(args, search_snippet_enabled())
+}
+
+/// Env-free core of [`search_full_bodies`], so it's testable without process-global state.
+fn search_full_bodies_with(args: &Value, snippet_default: bool) -> Result<bool, String> {
+    match args.get("detail") {
+        None => Ok(!snippet_default),
+        Some(v) => match v.as_str() {
+            Some("full") => Ok(true),
+            Some("snippet") => Ok(false),
+            _ => Err(format!(
+                "invalid `detail`: {v} (expected \"snippet\" or \"full\")"
+            )),
+        },
+    }
 }
 
 /// The flat per-hit shape MCP `search` returns. The whole block record is flattened up (via
@@ -645,7 +668,8 @@ fn search_snippet_enabled() -> bool {
 /// `keyword_match` (present only when the block matched the keyword engine) — plus `roots`, the
 /// block's root page title(s) distilled from lineage (the semantic "where it lives", without the
 /// verbose DAG object). The index-internal `contextual_text` never serializes (it is field-skipped
-/// on `BlockRecord`). `content` is the full body unless `MKB_MCP_SEARCH_SNIPPET` truncates it.
+/// on `BlockRecord`). `content` is a short snippet by default; whole bodies only when the caller
+/// opts in (`detail:"full"`, or the deployment's `MKB_MCP_SEARCH_SNIPPET` default).
 /// Flattening the real record is the DRY choice: a new `BlockRecord` field appears here
 /// automatically, so this projection cannot drift from the source type.
 #[derive(serde::Serialize)]
@@ -670,16 +694,17 @@ struct McpSearchHit<'a> {
     roots: Vec<&'a str>,
 }
 
-/// Serialize search hits as flat [`McpSearchHit`] cards. Body truncation is opt-in via
-/// `MKB_MCP_SEARCH_SNIPPET`; by default each hit carries the full block body.
-fn hits_to_json(hits: &[mkb_core::SearchHit]) -> Result<String, String> {
-    hits_to_json_impl(hits, search_snippet_enabled())
+/// Serialize search hits as flat [`McpSearchHit`] cards. `full_bodies` (the caller's
+/// `detail:"full"`, or the deployment default) returns whole records; otherwise each body is
+/// truncated to a snippet.
+fn hits_to_json(hits: &[mkb_core::SearchHit], full_bodies: bool) -> Result<String, String> {
+    hits_to_json_impl(hits, !full_bodies)
 }
 
-/// Serialize search hits as flat [`McpSearchHit`] cards. When `snippet` (from
-/// `MKB_MCP_SEARCH_SNIPPET`) each body is truncated to [`mkb_core::SNIPPET_MAX`] on an owned clone;
-/// otherwise the full record is borrowed and returned whole. Split from the env read so it's
-/// testable without touching process-global state.
+/// Serialize search hits as flat [`McpSearchHit`] cards. When `snippet` is set each body is
+/// truncated to [`mkb_core::SNIPPET_MAX`] on an owned clone; otherwise the full record is borrowed
+/// and returned whole. Split from the env read so it's testable without touching process-global
+/// state.
 fn hits_to_json_impl(hits: &[mkb_core::SearchHit], snippet: bool) -> Result<String, String> {
     let cards: Vec<McpSearchHit> = hits
         .iter()
@@ -1011,7 +1036,7 @@ mod tests {
         let resp = Response::Error {
             message: "boom".into(),
         };
-        assert_eq!(format_response(&resp).unwrap_err(), "boom");
+        assert_eq!(format_response(&resp, false).unwrap_err(), "boom");
     }
 
     fn hit_with_body(body: &str) -> mkb_core::SearchHit {
@@ -1038,11 +1063,11 @@ mod tests {
     }
 
     #[test]
-    fn search_hits_are_full_flat_cards_by_default() {
+    fn full_mode_returns_whole_flat_cards() {
         let big = "word ".repeat(500); // ~2500 chars of body
+                                       // `detail:"full"` (hits_to_json_impl with snippet=false) returns the FULL body.
         let out = hits_to_json_impl(&[hit_with_body(&big)], false).unwrap();
-        // Default returns the FULL body, not a truncated snippet.
-        assert!(!out.contains('…'), "default must not truncate");
+        assert!(!out.contains('…'), "full mode must not truncate");
         assert!(
             out.len() > 2_000,
             "full body should be returned, got {}",
@@ -1103,8 +1128,8 @@ mod tests {
     #[test]
     fn snippet_mode_truncates_body_but_keeps_the_card() {
         let big = "word ".repeat(500);
+        // Snippet mode is the DEFAULT hit serialization; it truncates with an ellipsis and stays small.
         let out = hits_to_json_impl(&[hit_with_body(&big)], true).unwrap();
-        // Opt-in snippet mode truncates the body with an ellipsis and stays small.
         assert!(
             out.contains('…'),
             "snippet mode should truncate with an ellipsis"
@@ -1119,5 +1144,25 @@ mod tests {
         assert!(out.contains("child_count"), "snippet mode keeps metadata");
         assert!(out.contains("semantic_similarity"));
         assert!(!out.contains("contextual_text"));
+    }
+
+    #[test]
+    fn search_detail_argument_resolution() {
+        // An explicit `detail` wins over the deployment default, in both directions.
+        assert!(search_full_bodies_with(&json!({"detail": "full"}), true).unwrap());
+        assert!(search_full_bodies_with(&json!({"detail": "full"}), false).unwrap());
+        assert!(!search_full_bodies_with(&json!({"detail": "snippet"}), true).unwrap());
+        assert!(!search_full_bodies_with(&json!({"detail": "snippet"}), false).unwrap());
+        // Absent `detail` falls back to the deployment default (snippet on → snippet bodies).
+        assert!(!search_full_bodies_with(&json!({}), true).unwrap());
+        assert!(search_full_bodies_with(&json!({}), false).unwrap());
+        // Invalid values are rejected, not silently ignored.
+        let err = search_full_bodies_with(&json!({"detail": "bogus"}), true)
+            .expect_err("an invalid detail must be an error");
+        assert!(err.contains("invalid `detail`"), "{err}");
+        assert!(
+            search_full_bodies_with(&json!({"detail": 42}), true).is_err(),
+            "a non-string detail must be an error"
+        );
     }
 }
