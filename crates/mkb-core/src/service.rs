@@ -267,8 +267,8 @@ impl<I: Index> Service<I> {
         // the id, updated/props overlaid from the vault. So when one is present, fetch *all*
         // candidates from the engine (bounded by the vault block count, since it can't return more
         // than that), then filter and re-apply the real limit. `0` would not work: the engine maps
-        // it to the default 50 via `effective_limit`, which would silently drop matches past the
-        // 50th — exactly the "blocks missing X across the whole vault" audit.
+        // it to the default 10 via `effective_limit`, which would silently drop matches past the
+        // 10th — exactly the "blocks missing X across the whole vault" audit.
         let post_filter = query.has_date_filter() || query.has_prop_filter();
         let limit = query.effective_limit();
         let mut engine_query = query.clone();
@@ -1896,9 +1896,9 @@ mod tests {
             svc.create_block(&ctx, Some("Doc"), "findable content")
                 .unwrap();
         }
-        // Regression: a metadata filter must consider ALL blocks, not just the engine's default 50.
+        // Regression: a metadata filter must consider ALL blocks, not just the engine's default 10.
         // All 60 were just written, so all are updated before a far-future date. With a generous
-        // limit, every one comes back — proving the candidate set wasn't pre-capped at 50.
+        // limit, every one comes back — proving the candidate set wasn't pre-capped at the default.
         let mut q = SearchQuery::text("findable");
         q.updated_before = crate::clock::parse_query_date("2999-01-01");
         q.limit = 100;
@@ -1966,8 +1966,8 @@ mod tests {
     #[test]
     fn pure_missing_audit_scans_whole_vault_via_filter_only_path() {
         // The feature's headline path: a pure `missing:` query with NO free text routes through the
-        // engine's filter-only (None, None) candidate path. Over a >50-block vault it must still
-        // consider every block (not the default 50), so all gap-blocks come back with a high limit.
+        // engine's filter-only (None, None) candidate path. Over a >default-block vault it must still
+        // consider every block (not the default 10), so all gap-blocks come back with a high limit.
         let dir = tempfile::tempdir().unwrap();
         let mut svc = service(dir.path());
         let ctx = RequestContext::local();

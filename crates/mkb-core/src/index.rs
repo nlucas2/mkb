@@ -223,7 +223,7 @@ pub struct SearchQuery {
     /// metadata-gap filter — e.g. atoms missing a `source`. Unambiguous because mkb never stores
     /// an empty-valued property: a key is either present with a real value, or absent.
     pub lacks_prop: Vec<String>,
-    /// Max results. `0` is treated as the default (50).
+    /// Max results. `0` is treated as the default (10).
     pub limit: usize,
 }
 
@@ -314,10 +314,12 @@ impl SearchQuery {
         q
     }
 
-    /// The effective limit (defaulting `0` to 50).
+    /// The effective limit (defaulting `0` to 10). A deliberately small default: search results
+    /// are the main context consumer for AI clients, and a caller that needs more asks for it
+    /// explicitly via `limit`.
     pub fn effective_limit(&self) -> usize {
         if self.limit == 0 {
-            50
+            10
         } else {
             self.limit
         }
@@ -1159,6 +1161,24 @@ mod tests {
             ids.push(id);
         }
         (v, ids)
+    }
+
+    #[test]
+    fn effective_limit_defaults_to_ten_and_honors_explicit_values() {
+        // `0` means "caller expressed no preference" → the small context-safe default.
+        let q = SearchQuery::default();
+        assert_eq!(q.effective_limit(), 10);
+        // An explicit limit always wins, including values below the default.
+        let q = SearchQuery {
+            limit: 25,
+            ..Default::default()
+        };
+        assert_eq!(q.effective_limit(), 25);
+        let q = SearchQuery {
+            limit: 1,
+            ..Default::default()
+        };
+        assert_eq!(q.effective_limit(), 1);
     }
 
     #[test]
