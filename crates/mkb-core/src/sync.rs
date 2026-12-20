@@ -205,11 +205,14 @@ impl<I: Index> SyncEngine<I> {
             for (id, h) in self.index.content_hashes(&self.version())? {
                 self.hashes.entry(id).or_insert(h);
             }
-            // After an upgrade that adds passage-level indexing, existing blocks have no passage
-            // vectors. Clear the hashes so reconcile re-ingests (and re-embeds passages for)
-            // every block, without requiring a manual rebuild.
-            if self.embedder.is_some() && self.index.needs_passage_backfill()? {
-                self.hashes.clear();
+            // After an upgrade that adds passage-level indexing, existing blocks may lack passage
+            // vectors. Clear only their hashes so reconcile re-ingests them incrementally —
+            // crash-safe (partial progress is kept) and avoids an OOM spike from re-embedding
+            // the entire vault at once.
+            if self.embedder.is_some() {
+                for id in self.index.blocks_needing_passage_backfill()? {
+                    self.hashes.remove(&id);
+                }
             }
             self.seeded = true;
         }

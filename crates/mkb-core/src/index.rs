@@ -563,10 +563,10 @@ pub trait Index {
         Ok(false)
     }
 
-    /// Whether the index has blocks but no passage vectors yet — signals that a re-ingest is
-    /// needed to backfill passage embeddings after an upgrade.
-    fn needs_passage_backfill(&self) -> Result<bool> {
-        Ok(false)
+    /// Block ids that have a whole-block embedding but no passage vectors — need re-ingest to
+    /// backfill passage embeddings after an upgrade. Returns an empty vec when fully caught up.
+    fn blocks_needing_passage_backfill(&self) -> Result<Vec<BlockId>> {
+        Ok(Vec::new())
     }
 
     /// Persist a block's source-content hash, keyed by a `version` string (the embedder/model id),

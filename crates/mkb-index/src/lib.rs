@@ -577,19 +577,24 @@ impl Index for SqliteIndex {
         Ok(scored)
     }
 
-    fn needs_passage_backfill(&self) -> Result<bool, IndexError> {
-        let block_count: i64 = self
+    fn blocks_needing_passage_backfill(&self) -> Result<Vec<BlockId>, IndexError> {
+        let mut stmt = self
             .conn
-            .query_row("SELECT COUNT(*) FROM blocks", [], |r| r.get(0))
+            .prepare(
+                "SELECT bv.block_id FROM block_vectors bv \
+                 LEFT JOIN passage_vectors pv ON pv.block_id = bv.block_id \
+                 WHERE pv.block_id IS NULL",
+            )
             .map_err(err)?;
-        if block_count == 0 {
-            return Ok(false);
-        }
-        let passage_count: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM passage_vectors", [], |r| r.get(0))
-            .map_err(err)?;
-        Ok(passage_count == 0)
+        let ids: Vec<BlockId> = stmt
+            .query_map([], |row| {
+                let id: String = row.get(0)?;
+                Ok(BlockId::parse(&id).expect("valid block id from index"))
+            })
+            .map_err(err)?
+            .filter_map(|r| r.ok())
+            .collect();
+        Ok(ids)
     }
 
     fn has_embedding(&self, id: &BlockId) -> Result<bool, IndexError> {
@@ -1261,7 +1266,7 @@ mod tests {
     }
 
     #[test]
-    fn needs_passage_backfill_triggers_reindex() {
+    fn passage_backfill_is_incremental() {
         let dir = tempfile::tempdir().unwrap();
         let idx = SqliteIndex::open_in_memory().unwrap();
         let embedder = mkb_core::embed::HashEmbedder::new(8);
@@ -1291,10 +1296,11 @@ mod tests {
             .execute("DELETE FROM passage_vectors", [])
             .unwrap();
 
-        // needs_passage_backfill should detect the gap
+        // blocks_needing_passage_backfill should detect the gap
+        let missing = engine.index().blocks_needing_passage_backfill().unwrap();
         assert!(
-            engine.index().needs_passage_backfill().unwrap(),
-            "should detect missing passages"
+            missing.contains(&id),
+            "should detect block missing passages"
         );
 
         // A fresh engine on the same DB (simulating daemon restart) should auto-backfill.
