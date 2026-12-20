@@ -443,6 +443,13 @@ pub struct SearchHit {
         serde(default, skip_serializing_if = "std::ops::Not::not")
     )]
     pub keyword_match: bool,
+    /// The best-matching passage within the block, if passage-level vectors contributed to the hit.
+    /// `(byte_start, byte_end)` into the block body; extract via `body[byte_start..byte_end]`.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub best_passage: Option<(usize, usize)>,
     /// Upward context (which page(s) this block lives on). `None` from the index read path; the
     /// service overlays it from the vault DAG so a hit on a nested block isn't a context-free
     /// fragment. See [`crate::Lineage`].
@@ -527,6 +534,28 @@ pub trait Index {
     /// Store (or replace) the embedding for a block, tagged with the producing `model_id`.
     fn set_embedding(&mut self, _id: &BlockId, _model_id: &str, _vector: &[f32]) -> Result<()> {
         Ok(())
+    }
+
+    /// Store passage-level embeddings for a block, replacing any previous passages.
+    /// Each entry is `(byte_start, byte_end, vector)`.
+    fn set_passage_embeddings(
+        &mut self,
+        _id: &BlockId,
+        _model_id: &str,
+        _passages: &[(usize, usize, Vec<f32>)],
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// Find the best-matching passage across all blocks for a query vector. Returns
+    /// `(block_id, byte_start, byte_end, cosine_similarity)` tuples, best first.
+    fn passage_vector_hits(
+        &self,
+        _query: &SearchQuery,
+        _vector: &[f32],
+        _limit: usize,
+    ) -> Result<Vec<(BlockId, usize, usize, f64)>> {
+        Ok(Vec::new())
     }
 
     /// Whether a block already has a stored embedding.
@@ -1085,6 +1114,7 @@ pub mod testing {
                     score: 1.0,
                     semantic_similarity: None,
                     keyword_match: !needle.is_empty(),
+                    best_passage: None,
                     lineage: None,
                 })
                 .collect();

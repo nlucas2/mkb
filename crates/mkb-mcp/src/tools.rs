@@ -694,6 +694,18 @@ struct McpSearchHit<'a> {
     roots: Vec<&'a str>,
 }
 
+/// Extract a snippet from a block body, preferring the best-matching passage when available.
+/// Falls back to the prefix-truncation snippet when no passage span exists.
+fn passage_snippet(content: &str, best_passage: Option<(usize, usize)>) -> String {
+    if let Some((start, end)) = best_passage {
+        if start < content.len() && end <= content.len() && start < end {
+            let passage = &content[start..end];
+            return mkb_core::snippet(passage, mkb_core::SNIPPET_MAX);
+        }
+    }
+    mkb_core::snippet(content, mkb_core::SNIPPET_MAX)
+}
+
 /// Serialize search hits as flat [`McpSearchHit`] cards. `full_bodies` (the caller's
 /// `detail:"full"`, or the deployment default) returns whole records; otherwise each body is
 /// truncated to a snippet.
@@ -711,7 +723,7 @@ fn hits_to_json_impl(hits: &[mkb_core::SearchHit], snippet: bool) -> Result<Stri
         .map(|h| McpSearchHit {
             block: if snippet {
                 let mut rec = h.block.clone();
-                rec.content = mkb_core::snippet(&h.block.content, mkb_core::SNIPPET_MAX);
+                rec.content = passage_snippet(&h.block.content, h.best_passage);
                 Cow::Owned(rec)
             } else {
                 Cow::Borrowed(&h.block)
@@ -1058,6 +1070,7 @@ mod tests {
             score: 1.5,
             semantic_similarity: Some(0.87),
             keyword_match: true,
+            best_passage: None,
             lineage: None,
         }
     }

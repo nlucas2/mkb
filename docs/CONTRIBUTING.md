@@ -422,6 +422,31 @@ transparently respawns it — at most a brief cold start.
       target is **text spans that recur across blocks that are NOT already a shared `![[embed]]`** —
       recurrence that isn't reuse — which maps directly onto mkb's native remedy: carve the span into
       one block and embed it back everywhere.
+
+      **Validated design (2026-12-20):** both approaches remain the consensus techniques (confirmed
+      against 2025–2026 PAN/CLEF dedup literature, RAG chunking research). The plan:
+
+      1. **Passage splitting** — split each block body at `\n\n` (paragraph breaks) and heading
+         boundaries into passages of ~200–500 tokens. Each passage is indexed with its parent block
+         id and byte offset, so it can be traced back to source.
+      2. **Passage vectors** — embed each passage independently (same `fastembed` ONNX backend).
+         Store in sqlite-vec alongside the existing whole-block vectors (a second table / namespace).
+         This also unlocks **passage-ranked search snippets**: `search` returns the highest-scoring
+         *passage* as the snippet instead of a dumb prefix truncation, so the default snippet is
+         semantically relevant — a free UX win from the same indexing work.
+      3. **MinHash for near-verbatim dedup** — shingling (character n-grams) + MinHash signatures
+         per passage; LSH bands for fast candidate-pair retrieval. Catches copy-paste across blocks.
+         Rust crates: `gaoya` (MinHash+LSH, maintained), `txtfp` (MinHash/SimHash/TLSH).
+      4. **Passage cosine for paraphrase dedup** — top-k cosine over passage vectors for candidate
+         pairs that MinHash misses (rewording, not verbatim). Heavier, so run on MinHash candidates
+         or as a scheduled sweep, not on every write.
+      5. **Hybrid pipeline** — MinHash as the cheap first pass (near-verbatim), passage embeddings
+         as the second pass on remaining candidates (paraphrase). Surface pairs to the human for
+         reconciliation (not auto-merged).
+
+      Late chunking and contextual retrieval (2024-era techniques that add document-level context
+      to chunk vectors) were evaluated and ruled out as overkill for mkb's dedup case — standard
+      passage embeddings suffice, and blocks are short enough that passage context is adequate.
   - Reconciliation stays **human-approved** (candidates surfaced, not auto-merged): some repetition is
     legitimately contextual, and over-eager merging into tiny generic blocks harms human browsing.
     Note: `search` returns snippet-truncated bodies by default (whole bodies via a per-call

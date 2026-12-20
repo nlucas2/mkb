@@ -18,6 +18,7 @@ pub mod graph_export;
 pub mod id;
 pub mod index;
 pub mod link;
+pub mod passage;
 pub mod render;
 pub mod service;
 pub mod sync;
@@ -43,6 +44,7 @@ pub use index::{
     LinkKind, LinkOutcome, LinkRow, PageView, SearchHit, SearchQuery, TagCount,
 };
 pub use link::{extract_references, Reference};
+pub use passage::{split_passages, Passage};
 pub use render::{render_block, render_flat, rendered_block, RenderedBlock};
 pub use service::{Caller, Capability, RequestContext, Scope, Service, UpdateOutcome};
 pub use sync::{append_text, exact_replace, slice_lines, SyncEngine, SyncReport};

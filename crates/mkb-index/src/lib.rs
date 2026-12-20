@@ -161,6 +161,7 @@ impl SqliteIndex {
                     score: -rank,
                     semantic_similarity: None,
                     keyword_match: true,
+                    best_passage: None,
                     lineage: None,
                 })
             })
@@ -206,6 +207,7 @@ impl SqliteIndex {
                     score,
                     semantic_similarity: Some(score),
                     keyword_match: false,
+                    best_passage: None,
                     lineage: None,
                 }
             })
@@ -241,6 +243,7 @@ impl SqliteIndex {
                     score: 0.0,
                     semantic_similarity: None,
                     keyword_match: false,
+                    best_passage: None,
                     lineage: None,
                 })
             })
@@ -323,6 +326,11 @@ impl Index for SqliteIndex {
         )
         .map_err(err)?;
         tx.execute(
+            "DELETE FROM passage_vectors WHERE block_id = ?1",
+            params![id.as_str()],
+        )
+        .map_err(err)?;
+        tx.execute(
             "DELETE FROM block_hashes WHERE id = ?1",
             params![id.as_str()],
         )
@@ -373,6 +381,7 @@ impl Index for SqliteIndex {
                             score,
                             semantic_similarity: sim,
                             keyword_match: kw,
+                            best_passage: None,
                             lineage: None,
                         })
                     })
@@ -480,6 +489,92 @@ impl Index for SqliteIndex {
             )
             .map_err(err)?;
         Ok(())
+    }
+
+    fn set_passage_embeddings(
+        &mut self,
+        id: &BlockId,
+        model_id: &str,
+        passages: &[(usize, usize, Vec<f32>)],
+    ) -> Result<(), IndexError> {
+        let tx = self.conn.transaction().map_err(err)?;
+        tx.execute(
+            "DELETE FROM passage_vectors WHERE block_id = ?1",
+            params![id.as_str()],
+        )
+        .map_err(err)?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO passage_vectors(block_id, byte_start, byte_end, model_id, dim, embedding) \
+                     VALUES (?1,?2,?3,?4,?5,?6)",
+                )
+                .map_err(err)?;
+            for (byte_start, byte_end, vec) in passages {
+                let blob = mkb_core::vector_to_bytes(vec);
+                stmt.execute(params![
+                    id.as_str(),
+                    *byte_start as i64,
+                    *byte_end as i64,
+                    model_id,
+                    vec.len() as i64,
+                    blob,
+                ])
+                .map_err(err)?;
+            }
+        }
+        tx.commit().map_err(err)?;
+        Ok(())
+    }
+
+    fn passage_vector_hits(
+        &self,
+        query: &SearchQuery,
+        vector: &[f32],
+        limit: usize,
+    ) -> Result<Vec<(BlockId, usize, usize, f64)>, IndexError> {
+        let mut sql = String::from(
+            "SELECT p.block_id, p.byte_start, p.byte_end, p.embedding \
+             FROM passage_vectors p \
+             JOIN blocks b ON b.id = p.block_id \
+             WHERE 1=1",
+        );
+        let mut args: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+        if let Some(model) = &query.vector_model {
+            args.push(Box::new(model.clone()));
+            sql.push_str(&format!(" AND p.model_id = ?{}", args.len()));
+        }
+        Self::push_filters(&mut sql, &mut args, query);
+
+        let mut stmt = self.conn.prepare(&sql).map_err(err)?;
+        let rows = stmt
+            .query_map(params_from_iter(args.iter().map(|b| b.as_ref())), |r| {
+                let block_id: String = r.get(0)?;
+                let byte_start: i64 = r.get(1)?;
+                let byte_end: i64 = r.get(2)?;
+                let blob: Vec<u8> = r.get(3)?;
+                Ok((block_id, byte_start as usize, byte_end as usize, blob))
+            })
+            .map_err(err)?;
+
+        let mut scored: Vec<(BlockId, usize, usize, f64)> = rows
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)?
+            .into_iter()
+            .map(|(id, start, end, blob)| {
+                let candidate = mkb_core::bytes_to_vector(&blob);
+                let sim = mkb_core::cosine_similarity(vector, &candidate) as f64;
+                (
+                    BlockId::parse(&id).expect("valid block id from index"),
+                    start,
+                    end,
+                    sim,
+                )
+            })
+            .collect();
+        scored.sort_by(|a, b| b.3.partial_cmp(&a.3).unwrap_or(std::cmp::Ordering::Equal));
+        scored.truncate(limit);
+        Ok(scored)
     }
 
     fn has_embedding(&self, id: &BlockId) -> Result<bool, IndexError> {
@@ -670,12 +765,23 @@ CREATE TABLE IF NOT EXISTS block_hashes (
     hash    INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_hashes_version ON block_hashes(version);
+
+CREATE TABLE IF NOT EXISTS passage_vectors (
+    block_id    TEXT NOT NULL,
+    byte_start  INTEGER NOT NULL,
+    byte_end    INTEGER NOT NULL,
+    model_id    TEXT NOT NULL,
+    dim         INTEGER NOT NULL,
+    embedding   BLOB NOT NULL,
+    PRIMARY KEY (block_id, byte_start)
+);
+CREATE INDEX IF NOT EXISTS idx_passage_block ON passage_vectors(block_id);
 "#;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mkb_core::{block_links, BlockRecord, SyncEngine, Vault};
+    use mkb_core::{block_links, BlockRecord, Embedder, SyncEngine, Vault};
 
     fn indexed(blocks: &[&str]) -> (SqliteIndex, Vault, Vec<BlockId>) {
         let mut v = Vault::new();
@@ -999,6 +1105,143 @@ mod tests {
         assert_eq!(
             to_fts_query("\"exactly **one** block\""),
             "\"exactly one block\""
+        );
+    }
+
+    #[test]
+    fn passage_vectors_store_and_retrieve() {
+        let (mut idx, _v, ids) = indexed(&["First paragraph.\n\nSecond paragraph about Rust.\n"]);
+        let id = &ids[0];
+
+        let embedder = mkb_core::HashEmbedder::new(8);
+        let v1 = embedder.embed_one("First paragraph").unwrap();
+        let v2 = embedder.embed_one("Second paragraph about Rust").unwrap();
+
+        idx.set_passage_embeddings(id, "hash-8", &[(0, 17, v1.clone()), (18, 47, v2.clone())])
+            .unwrap();
+
+        let query = SearchQuery {
+            vector_model: Some("hash-8".into()),
+            ..SearchQuery::text("Rust programming")
+        };
+        let query_vec = embedder.embed_one("Rust programming").unwrap();
+        let hits = idx.passage_vector_hits(&query, &query_vec, 10).unwrap();
+
+        assert!(!hits.is_empty());
+        assert_eq!(hits[0].0.as_str(), id.as_str());
+        // The second passage ("about Rust") should score higher than the first
+        assert_eq!(hits[0].1, 18); // byte_start of the Rust passage
+    }
+
+    #[test]
+    fn passage_vectors_replaced_on_reindex() {
+        let (mut idx, _v, ids) = indexed(&["Some content\n"]);
+        let id = &ids[0];
+
+        let embedder = mkb_core::HashEmbedder::new(8);
+        let v1 = embedder.embed_one("old").unwrap();
+        idx.set_passage_embeddings(id, "hash-8", &[(0, 5, v1)])
+            .unwrap();
+
+        // Replace with new passages
+        let v2 = embedder.embed_one("new").unwrap();
+        idx.set_passage_embeddings(id, "hash-8", &[(0, 3, v2)])
+            .unwrap();
+
+        // Should only have the new passage
+        let count: i64 = idx
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM passage_vectors WHERE block_id = ?1",
+                params![id.as_str()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn passage_vectors_cleaned_on_block_remove() {
+        let (mut idx, _v, ids) = indexed(&["Content\n"]);
+        let id = &ids[0];
+
+        let embedder = mkb_core::HashEmbedder::new(8);
+        let v = embedder.embed_one("content").unwrap();
+        idx.set_passage_embeddings(id, "hash-8", &[(0, 7, v)])
+            .unwrap();
+
+        idx.remove_block(id).unwrap();
+
+        let count: i64 = idx
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM passage_vectors WHERE block_id = ?1",
+                params![id.as_str()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn sync_engine_embeds_passages_and_search_annotates_best_passage() {
+        // First verify the passage splitter does split our body
+        let para1 = (0..250)
+            .map(|i| format!("alpha{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let para2 = (0..250)
+            .map(|i| format!("beta{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let para3 = (0..250)
+            .map(|i| format!("gamma{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let body = format!("{para1}\n\n{para2}\n\n{para3}\n");
+        let passages = mkb_core::split_passages(&body);
+        assert!(
+            passages.len() > 1,
+            "split_passages should produce >1 passage from 3×250-word paragraphs, got {}",
+            passages.len()
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let idx = SqliteIndex::open_in_memory().unwrap();
+        let embedder = mkb_core::HashEmbedder::new(8);
+        let mut engine = SyncEngine::new(dir.path(), idx).with_embedder(Box::new(embedder));
+
+        let id = engine
+            .create_block(Some("Multi-passage block"), &body)
+            .unwrap();
+
+        // Verify the block body in the vault still has double newlines
+        let vault_body = &engine.vault().block(&id).unwrap().body;
+        assert!(
+            vault_body.contains("\n\n"),
+            "vault body should contain \\n\\n"
+        );
+
+        // Verify passages were stored
+        let count: i64 = engine
+            .index()
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM passage_vectors WHERE block_id = ?1",
+                params![id.as_str()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(count > 1, "expected multiple passages, got {count}");
+
+        // Search and check that best_passage is annotated on the hit
+        let hits = engine.search(SearchQuery::text("beta")).unwrap();
+        assert!(!hits.is_empty(), "search should find the block");
+        let hit = &hits[0];
+        assert_eq!(hit.block.id.as_str(), id.as_str());
+        assert!(
+            hit.best_passage.is_some(),
+            "search hit should have best_passage set"
         );
     }
 }

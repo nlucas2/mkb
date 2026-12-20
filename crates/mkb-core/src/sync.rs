@@ -301,6 +301,21 @@ impl<I: Index> SyncEngine<I> {
                 .map_err(IndexError::new)?;
             let model_id = embedder.model_id();
             self.index.set_embedding(&id, &model_id, &vector)?;
+
+            let passages = crate::passage::split_passages(&block.body);
+            if passages.len() > 1 {
+                let texts: Vec<String> = passages.iter().map(|p| p.text.clone()).collect();
+                let vectors = embedder.embed(&texts).map_err(IndexError::new)?;
+                let entries: Vec<(usize, usize, Vec<f32>)> = passages
+                    .iter()
+                    .zip(vectors)
+                    .map(|(p, v)| (p.byte_start, p.byte_end, v))
+                    .collect();
+                self.index
+                    .set_passage_embeddings(&id, &model_id, &entries)?;
+            } else {
+                self.index.set_passage_embeddings(&id, &model_id, &[])?;
+            }
         }
         Ok(())
     }
@@ -804,18 +819,40 @@ impl<I: Index> SyncEngine<I> {
     }
 
     /// Search the index, embedding the query text first when an embedder is attached.
+    /// When passage vectors exist, each hit is annotated with its best-matching passage span.
     pub fn search(&self, mut query: SearchQuery) -> Result<Vec<SearchHit>, IndexError> {
         if query.vector.is_none() {
             if let (Some(embedder), Some(text)) = (&self.embedder, &query.text) {
-                // Double quotes are an FTS phrase directive, not content — strip them so the
-                // semantic vector embeds the natural-language text, not the quote characters.
                 let clean = text.replace('"', " ");
                 let vector = embedder.embed_one(&clean).map_err(IndexError::new)?;
                 query.vector = Some(vector);
                 query.vector_model = Some(embedder.model_id());
             }
         }
-        self.index.search(&query)
+        let mut hits = self.index.search(&query)?;
+
+        if let Some(vector) = &query.vector {
+            let passage_limit = hits.len() * 3;
+            let passage_hits = self
+                .index
+                .passage_vector_hits(&query, vector, passage_limit)?;
+            // Build a map: block_id → best (highest-similarity) passage span
+            let mut best: HashMap<String, (usize, usize, f64)> = HashMap::new();
+            for (id, start, end, sim) in passage_hits {
+                let key = id.as_str().to_string();
+                let entry = best.entry(key).or_insert((start, end, sim));
+                if sim > entry.2 {
+                    *entry = (start, end, sim);
+                }
+            }
+            for hit in &mut hits {
+                if let Some(&(start, end, _)) = best.get(hit.block.id.as_str()) {
+                    hit.best_passage = Some((start, end));
+                }
+            }
+        }
+
+        Ok(hits)
     }
 }
 
